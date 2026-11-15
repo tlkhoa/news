@@ -10,6 +10,7 @@ import com.tdk.news.model.DailyStatistics;
 import com.tdk.news.service.KeepAliveService;
 import com.tdk.news.service.RssCollectionService;
 import com.tdk.news.service.RssCollectionService.CollectionResult;
+import com.tdk.news.security.AdminAuthInterceptor;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -24,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.servlet.http.HttpSession;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -124,6 +126,7 @@ public class AdminController {
     @GetMapping("/admin")
     public String admin(@RequestParam(required = false) String date,
                         @RequestParam(defaultValue = "0") int page,
+                        HttpSession session,
                         Model model) {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Saigon"));
         LocalDate selectedDate = (date == null || date.isBlank()) ? today : LocalDate.parse(date);
@@ -133,6 +136,7 @@ public class AdminController {
         model.addAttribute("sources", sourceRepository.findAll());
         model.addAttribute("today", today);
         model.addAttribute("selectedDate", selectedDate);
+        model.addAttribute("adminUsername", session.getAttribute(AdminAuthInterceptor.SESSION_DISPLAY));
 
         // ---------- Phân trang nhật ký thu harvested ----------
         long totalLogs = collectionLogRepository.countAll();

@@ -919,14 +919,28 @@
             }
         }
 
+        // Phiên đăng nhập hết hạn (interceptor trả 401) → chuyển sang trang đăng nhập.
+        function redirectToLogin() {
+            window.location.href = '/login?redirect=' + encodeURIComponent('/admin');
+        }
+
+        function parseJsonOrLogin(resp) {
+            if (resp.status === 401) {
+                redirectToLogin();
+                return null;
+            }
+            return resp.json();
+        }
+
         function pollStatus(sourceId, sourceName) {
             var state = jobStates[sourceId];
             if (!state || !state.polling) return;
             state.pollCount = (state.pollCount || 0) + 1;
 
             fetch(STATUS_URL + sourceId + '/status')
-                .then(function (resp) { return resp.json(); })
+                .then(parseJsonOrLogin)
                 .then(function (data) {
+                    if (!data) return;
                     var st = data.status;
                     if (st === 'running') {
                         // Tiến độ xử lý item trong RSS: "Đang cập nhật... (12/45)".
@@ -1002,8 +1016,9 @@
 
             fetch(START_URL + sourceId, { method: 'POST',
                 headers: { 'X-Requested-With': 'fetch' } })
-                .then(function (resp) { return resp.json(); })
+                .then(parseJsonOrLogin)
                 .then(function (data) {
+                    if (!data) return;
                     var st = data.status;
                     if (st === 'started' || st === 'running') {
                         pollStatus(sourceId, sourceName);

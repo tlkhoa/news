@@ -13,7 +13,11 @@
     <div class="header-inner">
         <a class="brand" href="#" onclick="return goBackToNews(event)">📰 <span>Vietnam News</span></a>
         <div class="header-actions">
+            <span class="small" style="align-self:center;color:#6b7280;" th:text="${adminUsername}">admin</span>
             <a class="btn btn-outline" href="#" onclick="return goBackToNews(event)">Về trang chủ</a>
+            <form method="post" th:action="@{/logout}" style="margin:0;">
+                <button type="submit" class="btn btn-outline">Đăng xuất</button>
+            </form>
         </div>
     </div>
 </header>

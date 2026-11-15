@@ -501,6 +501,38 @@ img { max-width: 100%; height: auto; display: block; }
     border-top: none;
 }
 
+/* ---------- Đăng nhập quản trị ---------- */
+.login-wrap { max-width: 420px; margin: 32px auto; }
+.login-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--color-shadow);
+    padding: 24px;
+}
+.login-card h1 { font-size: 20px; margin: 0 0 4px; }
+.login-card .small { color: var(--color-text-muted); font-size: 13px; margin-bottom: 16px; }
+.login-field { display: block; margin-bottom: 14px; }
+.login-field span {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text-muted);
+    margin-bottom: 6px;
+}
+.login-field input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    font-size: 15px;
+    font-family: var(--font-sans);
+    background: #fff;
+    color: var(--color-text);
+}
+.login-field input:focus { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.login-card .btn { width: 100%; padding: 10px 14px; }
+
 /* ---------- Responsive fine-tuning ---------- */
 @media (max-width: 480px) {
     .container { padding: 12px; }

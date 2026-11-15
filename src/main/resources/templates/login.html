@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="vi">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+    <title th:text="${#strings.isEmpty(pageTitle) ? 'Đăng nhập' : pageTitle}">Đăng nhập</title>
+    <link th:rel="stylesheet" th:href="@{/css/style.css}"/>
+    <link href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,400;0,700;1,400&family=Inter:wght@400;600;700&display=swap" rel="stylesheet"/>
+</head>
+<body>
+<header class="site-header">
+    <div class="header-inner">
+        <a class="brand" th:href="@{/}">📰 <span>Vietnam News</span></a>
+        <div class="header-actions">
+            <a class="btn btn-outline" th:href="@{/news}">Về trang tin</a>
+        </div>
+    </div>
+</header>
+
+<main class="container">
+    <div class="login-wrap">
+        <div class="login-card">
+            <h1>🔐 Đăng nhập quản trị</h1>
+            <p class="small" style="margin-top:0;">Cần đăng nhập để sử dụng chức năng cập nhật tin.</p>
+
+            <th:block th:replace="~{fragments :: messages}"></th:block>
+
+            <form method="post" th:action="@{/login}">
+                <input type="hidden" name="redirect" th:value="${redirect}"/>
+                <label class="login-field">
+                    <span>Tên đăng nhập</span>
+                    <input type="text" name="username" th:value="${username}"
+                           autocomplete="username" autocapitalize="off" spellcheck="false" autofocus required/>
+                </label>
+                <label class="login-field">
+                    <span>Mật khẩu</span>
+                    <input type="password" name="password" autocomplete="current-password" required/>
+                </label>
+                <button type="submit" class="btn btn-primary">Đăng nhập</button>
+            </form>
+        </div>
+    </div>
+</main>
+</body>
+</html>
