@@ -45,8 +45,9 @@ public class AdminController {
     private final KeepAliveService keepAliveService;
 
     // Thread pool chay cac cong viec cap nhat nguon bat dong bo (cho phep nhieu nguon cung luc).
-    // Gioi han 2 luong de tranh ap loi len connection pool khi nhieu transaction song song.
-    private final ExecutorService asyncExecutor = Executors.newFixedThreadPool(2);
+    // 10 luong: phan lon thoi gian moi job la cho mang (RSS + HTML), transaction DB chi chiem
+    // connection rat ngan nen van nam trong Hikari maximum-pool-size = 15.
+    private final ExecutorService asyncExecutor = Executors.newFixedThreadPool(10);
 
     // Trang thai tung job cap nhat (key = "source-" + sourceId), de frontend poll.
     private final ConcurrentHashMap<String, CollectionJob> collectionJobs = new ConcurrentHashMap<>();
@@ -54,21 +55,32 @@ public class AdminController {
 
     /** Trang thai mot cong viec cap nhat tin cua mot nguon. */
     public static class CollectionJob {
-        private String status;
+        private volatile String status;
         private Integer inserted;
         private Integer found;
         private String note;
         private String error;
+        // Tien do xu ly item trong feed: processed = item thu may, total = tong so item cua feed.
+        private volatile Integer processed;
+        private volatile Integer total;
         private LocalDateTime startedAt;
         private LocalDateTime finishedAt;
 
         public CollectionJob(String status, Integer inserted, Integer found, String note, String error,
+                             LocalDateTime startedAt, LocalDateTime finishedAt) {
+            this(status, inserted, found, note, error, null, null, startedAt, finishedAt);
+        }
+
+        public CollectionJob(String status, Integer inserted, Integer found, String note, String error,
+                             Integer processed, Integer total,
                              LocalDateTime startedAt, LocalDateTime finishedAt) {
             this.status = status;
             this.inserted = inserted;
             this.found = found;
             this.note = note;
             this.error = error;
+            this.processed = processed;
+            this.total = total;
             this.startedAt = startedAt;
             this.finishedAt = finishedAt;
         }
@@ -83,6 +95,10 @@ public class AdminController {
         public void setNote(String note) { this.note = note; }
         public String getError() { return error; }
         public void setError(String error) { this.error = error; }
+        public Integer getProcessed() { return processed; }
+        public void setProcessed(Integer processed) { this.processed = processed; }
+        public Integer getTotal() { return total; }
+        public void setTotal(Integer total) { this.total = total; }
         public LocalDateTime getStartedAt() { return startedAt; }
         public void setStartedAt(LocalDateTime startedAt) { this.startedAt = startedAt; }
         public LocalDateTime getFinishedAt() { return finishedAt; }
@@ -255,12 +271,17 @@ public class AdminController {
 
         CompletableFuture.runAsync(() -> {
             try {
-                RssCollectionService.SourceResult result = collectionService.collectSingleSource(id);
+                RssCollectionService.SourceResult result = collectionService.collectSingleSource(id,
+                        (processed, total) -> {
+                            // Cập nhật trực tiếp object đang nằm trong map để frontend poll thấy tiến độ.
+                            job.setProcessed(processed);
+                            job.setTotal(total);
+                        });
                 collectionJobs.put(jobKey, new CollectionJob("done", result.getInserted(), result.getFound(),
-                        result.getNote(), null, job.getStartedAt(), now()));
+                        result.getNote(), null, job.getProcessed(), job.getTotal(), job.getStartedAt(), now()));
             } catch (Exception e) {
                 collectionJobs.put(jobKey, new CollectionJob("error", null, null, null, e.getMessage(),
-                        job.getStartedAt(), now()));
+                        job.getProcessed(), job.getTotal(), job.getStartedAt(), now()));
             } finally {
                 if (activeCollectionJobs.decrementAndGet() <= 0) {
                     keepAliveService.deactivateKeepAlive();

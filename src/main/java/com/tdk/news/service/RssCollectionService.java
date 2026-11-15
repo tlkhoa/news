@@ -66,7 +66,7 @@ public class RssCollectionService {
 
     private static final Logger log = LoggerFactory.getLogger(RssCollectionService.class);
 
-    private static final int HTTP_TIMEOUT_MS = 6000;
+    private static final int HTTP_TIMEOUT_MS = 8000;
     private static final int MAX_RESPONSE_BYTES = 2_000_000; // 2 MB
     private static final int FETCH_DELAY_MS = 800; // nghỉ giữa các request lấy toàn văn
     private static final int BATCH_COMMIT_SIZE = 100; // commit DB mỗi 100 bài
@@ -109,6 +109,15 @@ public class RssCollectionService {
 
     // Luồng nền poll queue mỗi 5 giây để commit batch vào DB.
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+
+    /**
+     * Callback báo tiến độ xử lý các item trong feed RSS.
+     * processed = số item đã xử lý đến (1..total), total = tổng số item trong feed.
+     */
+    @FunctionalInterface
+    public interface CollectionProgress {
+        void onProgress(int processed, int total);
+    }
 
     /** Một bài viết đã xử lý xong, đầy đủ tất cả trường cần lưu DB. */
     public static class PendingArticle {
@@ -211,7 +220,7 @@ public class RssCollectionService {
             }
             LocalDateTime startedAt = now();
             try {
-                FeedResult feed = collectFromSource(src.getId(), src.getName(), src.getFeedUrl(), src.getSourceWeight());
+                FeedResult feed = collectFromSource(src.getId(), src.getName(), src.getFeedUrl(), src.getSourceWeight(), null);
                 totalInserted += feed.inserted;
                 LocalDateTime finishedAt = now();
                 results.add(new SourceResult(src.getName(), feed.found, feed.inserted, "OK"));
@@ -240,6 +249,14 @@ public class RssCollectionService {
      * mới và DocumentBuilder của luồng chính mình).
      */
     public SourceResult collectSingleSource(Integer sourceId) {
+        return collectSingleSource(sourceId, null);
+    }
+
+    /**
+     * Như {@link #collectSingleSource(Integer)} nhưng báo tiến độ từng item trong feed qua callback
+     * (dùng để hiển thị "đang cập nhật x/y" trên trang admin).
+     */
+    public SourceResult collectSingleSource(Integer sourceId, CollectionProgress progress) {
         NewsSource src = sourceRepository.findById(sourceId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nguồn id=" + sourceId));
         LocalDateTime startedAt = now();
@@ -252,7 +269,7 @@ public class RssCollectionService {
             return new SourceResult(src.getName(), 0, 0, "Không có FeedUrl");
         }
         try {
-            FeedResult feed = collectFromSource(src.getId(), src.getName(), src.getFeedUrl(), src.getSourceWeight());
+            FeedResult feed = collectFromSource(src.getId(), src.getName(), src.getFeedUrl(), src.getSourceWeight(), progress);
             LocalDateTime finishedAt = now();
             collectionLogRepository.insert(src.getId(), src.getName(), startedAt, finishedAt, feed.found, feed.inserted,
                     "RSS", "OK", null);
@@ -305,7 +322,8 @@ public class RssCollectionService {
         }
     }
 
-    private FeedResult collectFromSource(Integer sourceId, String sourceName, String feedUrl, Integer sourceWeight) throws Exception {
+    private FeedResult collectFromSource(Integer sourceId, String sourceName, String feedUrl, Integer sourceWeight,
+                                        CollectionProgress progress) throws Exception {
 //            if (!sourceName.equals("Nhân Dân"))
 //            {
 //                return 0;
@@ -322,12 +340,21 @@ public class RssCollectionService {
             int queued = 0;
             int skippedNoLink = 0;
 
+            // Báo tổng số item của feed ngay khi đã parse xong (frontend hiển thị 0/total).
+            if (progress != null) {
+                progress.onProgress(0, itemCount);
+            }
+
             // Xử lý từng bài, set đầy đủ trường vào model rồi đưa vào pendingQueue chung.
 
             int skippedExisting = 0;
             java.util.Set<LocalDate> affectedDates = new java.util.HashSet<>();
 
             for (int i = 0; i < items.getLength(); i++) {
+                // Báo tiến độ: đang xử lý item thứ (i + 1) / tổng số item trong feed.
+                if (progress != null) {
+                    progress.onProgress(i + 1, itemCount);
+                }
                 Node item = items.item(i);
                 String title = getText(item, "title");
                 String link = getText(item, "link");
@@ -336,6 +363,15 @@ public class RssCollectionService {
                 String contentEncoded = getTextNS(item, "http://purl.org/rss/1.0/modules/content/", "encoded");
                 String imageUrl = extractImageUrl(item, desc, contentEncoded);
                 String author = extractAuthor(item);
+                // Google News RSS gắn tên báo vào cuối tiêu đề ("... - VOV.VN"): bỏ hậu tố này,
+                // dựa vào thẻ <source> của feed (chỉ có ở các feed tổng hợp như Google News).
+                String sourceTag = getText(item, "source");
+                if (title != null && sourceTag != null && !sourceTag.isBlank()) {
+                    String suffix = " - " + sourceTag.trim();
+                    if (title.endsWith(suffix)) {
+                        title = title.substring(0, title.length() - suffix.length()).trim();
+                    }
+                }
 
                 if (link == null || link.isBlank()) {
                     log.info("[RSS] Bỏ qua bài không có link: " + title);
@@ -602,8 +638,8 @@ public class RssCollectionService {
             con = (HttpURLConnection) url.openConnection();
 
             con.setRequestMethod("GET");
-            con.setConnectTimeout(180000);
-            con.setReadTimeout(60000);
+            con.setConnectTimeout(15000);
+            con.setReadTimeout(20000);
             con.setInstanceFollowRedirects(true);
 
             con.setRequestProperty(
@@ -941,6 +977,12 @@ public class RssCollectionService {
     private String fetchHtml(String urlStr, String cookieHeader, boolean retriedChallenge) throws IOException {
         if (urlStr != null && urlStr.matches("(?i).*/short-video/.*")) {
             log.info("[RSS] Bỏ qua lấy toàn văn cho trang short-video: " + urlStr);
+            return null;
+        }
+        // Link của feed tổng hợp (Google News/Bing News) là URL redirect của họ, không trả về bài gốc
+        // cho client không chạy JS → bỏ qua để không tốn 1 request (kèm delay) cho mỗi bài.
+        if (urlStr != null && urlStr.matches("(?i)https?://(news\\.google\\.com|www\\.bing\\.com)/.*")) {
+            log.info("[RSS] Bỏ qua lấy toàn văn cho link tổng hợp: " + urlStr);
             return null;
         }
         URL url = new URL(urlStr);

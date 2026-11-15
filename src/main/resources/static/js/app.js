@@ -929,8 +929,14 @@
                 .then(function (data) {
                     var st = data.status;
                     if (st === 'running') {
+                        // Tiến độ xử lý item trong RSS: "Đang cập nhật... (12/45)".
+                        var progText = '';
+                        if (data.total != null && data.total > 0) {
+                            var processed = data.processed == null ? 0 : data.processed;
+                            progText = ' (' + processed + '/' + data.total + ')';
+                        }
                         setStatusHtml(sourceId,
-                            '<span class="status running">&#x23F3; Đang cập nhật...</span>', 'running');
+                            '<span class="status running">&#x23F3; Đang cập nhật...' + progText + '</span>', 'running');
                         if (state.pollCount < MAX_POLL) {
                             state.timer = setTimeout(function () {
                                 pollStatus(sourceId, sourceName);
