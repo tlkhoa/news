@@ -133,6 +133,7 @@
         var stopBtn = document.getElementById('tts-stop');
         var statusEl = document.getElementById('tts-status');
         var contentEl = document.querySelector('.detail-content');
+        var headerTtsBtn = document.getElementById('header-tts-btn');
 
         console.log('[TTS] init: playBtn=', !!playBtn, '| pauseBtn=', !!pauseBtn, '| stopBtn=', !!stopBtn, '| statusEl=', !!statusEl, '| contentEl=', !!contentEl);
 
@@ -284,12 +285,29 @@
             console.log('[TTS] status:', msg);
         }
 
+        function syncHeaderTtsBtn(state) {
+            if (!headerTtsBtn) return;
+            if (state === 'playing' || state === 'paused') {
+                headerTtsBtn.style.display = '';
+                headerTtsBtn.classList.toggle('is-playing', state === 'playing');
+                headerTtsBtn.classList.toggle('is-paused', state === 'paused');
+                headerTtsBtn.textContent = state === 'playing' ? '⏸ Tạm dừng' : '▶ Tiếp tục';
+                headerTtsBtn.setAttribute('aria-label', state === 'playing' ? 'Tạm dừng đọc' : 'Tiếp tục đọc');
+            } else {
+                headerTtsBtn.style.display = 'none';
+                headerTtsBtn.classList.remove('is-playing', 'is-paused');
+                headerTtsBtn.textContent = '⏸ Tạm dừng';
+                headerTtsBtn.setAttribute('aria-label', 'Tạm dừng đọc');
+            }
+        }
+
         function resetButtons() {
             playBtn.textContent = '🔊 Nghe bài';
             playBtn.disabled = false;
             pauseBtn.disabled = true;
             stopBtn.disabled = true;
             isPaused = false;
+            syncHeaderTtsBtn('idle');
             console.log('[TTS] buttons reset.');
         }
 
@@ -351,6 +369,7 @@
                 playBtn.disabled = true;
                 pauseBtn.disabled = false;
                 stopBtn.disabled = false;
+                syncHeaderTtsBtn('playing');
                 setStatus('Đang đọc bài viết (câu ' + (idx + 1) + '/' + segments.length + ')...');
 
                 // Reset boundary timer cho segment mới.
@@ -513,6 +532,7 @@
                     isPaused = true;
                     playBtn.textContent = '▶ Tiếp tục';
                     playBtn.disabled = false;
+                    syncHeaderTtsBtn('paused');
                     setStatus('Đã tạm dừng.');
                 }
             } catch (e) {
@@ -536,6 +556,18 @@
                 console.error('[TTS] stop click error:', e);
             }
         });
+
+        if (headerTtsBtn) {
+            headerTtsBtn.addEventListener('click', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (isPaused) {
+                    playBtn.click();
+                } else if (synth.speaking && !synth.paused) {
+                    pauseBtn.click();
+                }
+            });
+        }
     })();
 
     // ---------- Gán sự kiện cho danh sách tin (thay vì inline HTML onclick) ----------
@@ -591,6 +623,7 @@
         var currentSegIdx = 0;
         var isPaused = false;
         var isPlaying = false;
+        var headerTtsBtn = document.getElementById('header-tts-btn');
 
         function stopCurrent() {
             console.log('[ListTTS] stopCurrent called');
@@ -635,6 +668,32 @@
                     btn.classList.remove('playing', 'paused');
                     btn.disabled = false;
                 }
+            });
+
+            if (headerTtsBtn) {
+                if (activeId != null && (state === 'playing' || state === 'paused')) {
+                    headerTtsBtn.style.display = '';
+                    headerTtsBtn.disabled = false;
+                    headerTtsBtn.classList.toggle('is-playing', state === 'playing');
+                    headerTtsBtn.classList.toggle('is-paused', state === 'paused');
+                    headerTtsBtn.textContent = state === 'playing' ? '⏸ Tạm dừng' : '▶ Tiếp tục';
+                    headerTtsBtn.setAttribute('aria-label', state === 'playing' ? 'Tạm dừng đọc' : 'Tiếp tục đọc');
+                } else {
+                    headerTtsBtn.style.display = 'none';
+                    headerTtsBtn.classList.remove('is-playing', 'is-paused');
+                    headerTtsBtn.textContent = '⏸ Tạm dừng';
+                    headerTtsBtn.setAttribute('aria-label', 'Tạm dừng đọc');
+                }
+            }
+        }
+
+        if (headerTtsBtn) {
+            headerTtsBtn.addEventListener('click', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (currentItemId == null) return;
+                var activeBtn = document.querySelector('.tts-btn[data-id="' + currentItemId + '"]') || headerTtsBtn;
+                toggleTts(activeBtn, currentItemId);
             });
         }
 

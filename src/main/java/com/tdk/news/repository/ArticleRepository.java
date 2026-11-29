@@ -69,6 +69,22 @@ public class ArticleRepository {
         return jdbc.query(sql, articleSummaryMapper(), date, categoryId);
     }
 
+    /** Lấy danh sách bài viết của một ngày và nguồn, đã sắp xếp. */
+    public List<ArticleSummary> findByDateAndSource(LocalDate date, Integer sourceId) {
+        String sql = ARTICLE_LIST_SELECT
+                + " WHERE CAST(a.\"PublishedAt\" AS DATE) = ? AND a.\"SourceId\" = ? "
+                + " ORDER BY a.\"PopularityScore\" DESC NULLS LAST, a.\"PublishedAt\" DESC";
+        return jdbc.query(sql, articleSummaryMapper(), date, sourceId);
+    }
+
+    /** Lấy danh sách bài viết của một ngày, chuyên mục và nguồn, đã sắp xếp. */
+    public List<ArticleSummary> findByDateAndCategoryAndSource(LocalDate date, Integer categoryId, Integer sourceId) {
+        String sql = ARTICLE_LIST_SELECT
+                + " WHERE CAST(a.\"PublishedAt\" AS DATE) = ? AND a.\"CategoryId\" = ? AND a.\"SourceId\" = ? "
+                + " ORDER BY a.\"PopularityScore\" DESC NULLS LAST, a.\"PublishedAt\" DESC";
+        return jdbc.query(sql, articleSummaryMapper(), date, categoryId, sourceId);
+    }
+
     /** Đếm số bài của một ngày. */
     public int countByDate(LocalDate date) {
         String sql = "SELECT COUNT(*) FROM \"Articles\" WHERE CAST(\"PublishedAt\" AS DATE) = ?";
@@ -226,9 +242,9 @@ public class ArticleRepository {
         return jdbc.update(sql, java.sql.Date.valueOf(date));
     }
 
-    /** Lấy danh sách nguồn đã bật (dùng cho trang admin cập nhật). */
-    public List<Object[]> findEnabledSources() {
-        String sql = "SELECT \"Id\", \"Name\", \"FeedUrl\" FROM \"Sources\" WHERE \"Enabled\" = true ORDER BY \"Name\"";
+    /** Lấy danh sách tất cả nguồn (dùng cho bộ lọc trang chủ). */
+    public List<Object[]> findAllSources() {
+        String sql = "SELECT \"Id\", \"Name\", \"FeedUrl\" FROM \"Sources\" ORDER BY \"Name\"";
         return jdbc.queryForList(sql).stream()
             .map(r -> new Object[]{
                 r.get("Id"), r.get("Name"), r.get("FeedUrl")

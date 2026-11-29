@@ -47,10 +47,11 @@ public class NewsController {
         return "redirect:/news?date=" + LocalDate.now(ZoneId.of("Asia/Saigon"));
     }
 
-    /** Danh sách tin tức theo ngày (tùy chọn lọc chuyên mục). */
+    /** Danh sách tin tức theo ngày (tùy chọn lọc chuyên mục, nguồn). */
     @GetMapping("/news")
     public String listByDate(@RequestParam(required = false) String date,
                              @RequestParam(required = false) Integer categoryId,
+                             @RequestParam(required = false) Integer sourceId,
                              Model model) {
         LocalDate selected = (date == null || date.isBlank())
             ? LocalDate.now(ZoneId.of("Asia/Saigon"))
@@ -58,20 +59,29 @@ public class NewsController {
 
         List<ArticleSummary> articles;
         int total;
-        if (categoryId != null) {
+        if (categoryId != null && sourceId != null) {
+            articles = articleRepository.findByDateAndCategoryAndSource(selected, categoryId, sourceId);
+            total = articleRepository.countByDateAndCategoryAndSource(selected, categoryId, sourceId);
+        } else if (categoryId != null) {
             articles = articleRepository.findByDateAndCategory(selected, categoryId);
             total = articleRepository.countByDateAndCategory(selected, categoryId);
+        } else if (sourceId != null) {
+            articles = articleRepository.findByDateAndSource(selected, sourceId);
+            total = articleRepository.countByDateAndSource(selected, sourceId);
         } else {
             articles = articleRepository.findByDate(selected);
             total = articleRepository.countByDate(selected);
         }
 
         List<Object[]> categories = categoryRepository.findAllCategories();
+        List<Object[]> sources = articleRepository.findAllSources();
 
         model.addAttribute("pageTitle", "Tin tức");
         model.addAttribute("date", selected);
         model.addAttribute("categoryId", categoryId);
+        model.addAttribute("sourceId", sourceId);
         model.addAttribute("categories", categories);
+        model.addAttribute("sources", sources);
         model.addAttribute("articles", articles);
         model.addAttribute("total", total);
         model.addAttribute("today", LocalDate.now(ZoneId.of("Asia/Saigon")));

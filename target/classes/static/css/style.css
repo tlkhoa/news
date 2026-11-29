@@ -66,7 +66,10 @@ img { max-width: 100%; height: auto; display: block; }
     text-decoration: none;
 }
 .brand span { color: var(--color-text); }
-.header-actions { display: flex; gap: 8px; }
+.header-actions { display: flex; gap: 8px; align-items: center; }
+.header-tts-btn { white-space: nowrap; }
+.header-tts-btn.is-playing { background: #fff7ed; border-color: #fdba74; color: #9a3412; }
+.header-tts-btn.is-paused { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -125,8 +128,8 @@ img { max-width: 100%; height: auto; display: block; }
 .datebar {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
+    align-items: flex-end;
+    gap: 12px;
     margin-bottom: 16px;
     padding: 14px 16px;
     background: var(--color-surface);
@@ -134,32 +137,65 @@ img { max-width: 100%; height: auto; display: block; }
     border-radius: var(--radius);
     box-shadow: var(--color-shadow);
 }
-.datebar .label { font-weight: 600; font-size: 14px; color: var(--color-text-muted); }
-.datebar input[type="date"] {
-    padding: 8px 10px;
-    border: 1px solid var(--color-border);
-    border-radius: 8px;
-    font-size: 14px;
-    background: #fff;
-    cursor: pointer;
-    min-width: 150px;
+.datebar__form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
 }
+.datebar__field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.datebar__field--date { min-width: 160px; }
+.datebar .label { font-weight: 600; font-size: 12px; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.02em; }
+.datebar input[type="date"],
 .datebar .select-box {
-    padding: 8px 10px;
+    padding: 9px 10px;
     border: 1px solid var(--color-border);
     border-radius: 8px;
     font-size: 14px;
     background: #fff;
-    cursor: pointer;
-    min-width: 140px;
-    max-width: 220px;
+    color: var(--color-text);
+    min-height: 40px;
+}
+.datebar input[type="date"] { min-width: 160px; }
+.datebar .select-box { min-width: 160px; max-width: 240px; }
+.datebar__actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.datebar__actions .btn { min-height: 40px; }
+.datebar__meta {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
 }
 .stats {
-    margin-left: auto;
     font-size: 13px;
     color: var(--color-text-muted);
     font-weight: 600;
+    white-space: nowrap;
 }
+.datebar__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    user-select: none;
+}
+.datebar__toggle input { width: 16px; height: 16px; accent-color: var(--color-primary); }
+.toggle-label-short { display: none; }
 
 /* ---------- Article list ---------- */
 .section-title {
@@ -536,10 +572,23 @@ img { max-width: 100%; height: auto; display: block; }
 /* ---------- Responsive fine-tuning ---------- */
 @media (max-width: 480px) {
     .container { padding: 12px; }
-    .datebar { flex-direction: column; align-items: stretch; }
-    .datebar .stats { margin-left: 0; margin-top: 10px; text-align: center; }
+    .datebar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
+    .datebar__form { flex-direction: column; align-items: stretch; gap: 10px; }
+    .datebar__field, .datebar__field--date { width: 100%; min-width: 0; }
+    .datebar input[type="date"], .datebar .select-box { width: 100%; max-width: none; min-width: 0; font-size: 16px; min-height: 44px; }
+    .datebar__actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .datebar__actions .btn { width: 100%; min-height: 44px; font-size: 15px; }
+    .datebar__meta { margin-left: 0; width: 100%; justify-content: flex-start; gap: 10px; flex-wrap: nowrap; }
+    .datebar .stats { width: auto; text-align: left; font-size: 13px; margin-right: auto; }
+    .datebar__toggle { font-size: 13px; gap: 3px; white-space: nowrap; }
+    .datebar__toggle input { width: 15px; height: 15px; }
+    .toggle-label-full { display: none; }
+    .toggle-label-short { display: inline; }
     .detail-title { font-size: 24px; line-height: 1.25; }
     .detail-content { font-size: 18px; }
-    .header-inner { padding: 10px 12px; }
+    .header-inner { padding: 10px 12px; gap: 8px; }
     .brand { font-size: 18px; }
+    .header-actions { gap: 6px; }
+    .header-actions .btn { padding: 7px 10px; font-size: 13px; }
+    .header-tts-btn { padding: 7px 8px; font-size: 13px; }
 }

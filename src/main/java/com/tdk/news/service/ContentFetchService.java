@@ -3,6 +3,7 @@ package com.tdk.news.service;
 import com.tdk.news.repository.ArticleRepository;
 import com.tdk.news.service.ArticleContentExtractor;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -194,6 +195,14 @@ public class ContentFetchService {
 
         int code = con.getResponseCode();
         if (code < 200 || code >= 400) {
+            // Một số trang (vd: RFI) chặn Java HTTP client bằng WAF/TLS fingerprint -> thử curl fallback.
+            if (code == 403 || code == 401 || code == 429) {
+                System.err.println("[ContentFetch] HTTP " + code + " khi fetch " + urlStr + ", thử curl fallback");
+                String curlHtml = fetchHtmlWithCurl(urlStr);
+                if (curlHtml != null && !curlHtml.isBlank()) {
+                    return curlHtml;
+                }
+            }
             throw new IOException("HTTP " + code);
         }
 
@@ -266,6 +275,48 @@ public class ContentFetchService {
             return sb.toString();
         } finally {
             con.disconnect();
+        }
+    }
+
+    /**
+     * Fallback khi Java HTTP client bị WAF chặn (vd: RFI trả 403 với HttpURLConnection/HttpClient).
+     * Dùng curl.exe nếu có sẵn trên máy.
+     */
+    private String fetchHtmlWithCurl(String urlStr) {
+        String[] cmd = {
+                "curl.exe", "-sL", "--compressed",
+                "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "-H", "Accept-Language: vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+                "--max-time", "20",
+                urlStr
+        };
+        try {
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            try (InputStream in = p.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = in.read(buf)) != -1) {
+                    total += n;
+                    if (total > MAX_RESPONSE_BYTES) {
+                        p.destroyForcibly();
+                        throw new IOException("curl response exceeds " + MAX_RESPONSE_BYTES + " bytes");
+                    }
+                    bos.write(buf, 0, n);
+                }
+            }
+            int exit = p.waitFor();
+            if (exit != 0) {
+                System.err.println("[ContentFetch] curl fallback exit=" + exit + " url=" + urlStr);
+                return null;
+            }
+            return bos.toString(StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            System.err.println("[ContentFetch] curl fallback lỗi url=" + urlStr + " | " + e.getMessage());
+            return null;
         }
     }
 

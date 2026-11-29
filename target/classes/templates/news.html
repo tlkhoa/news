@@ -13,6 +13,7 @@
     <div class="header-inner">
         <a class="brand" th:href="@{/}">📰 <span>Vietnam News</span></a>
         <div class="header-actions">
+            <button id="header-tts-btn" class="btn btn-outline header-tts-btn" type="button" style="display:none;" aria-label="Tạm dừng đọc">⏸ Tạm dừng</button>
             <a class="btn btn-outline" th:href="@{/admin}">Quản trị</a>
         </div>
     </div>
@@ -22,22 +23,45 @@
     <th:block th:replace="~{fragments :: messages}"></th:block>
 
     <div class="datebar">
-        <form id="newsFilterForm" method="get" th:action="@{/news}" style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;flex-wrap:wrap;">
-            <span class="label">Xem tin ngày:</span>
-            <input id="newsDateInput" type="date" name="date" th:value="${date}" required/>
-            <select id="newsCategorySelect" name="categoryId" class="select-box" th:if="${categories != null}">
-                <option value="">Tất cả chuyên mục</option>
-                <option th:each="cat : ${categories}" 
-                        th:value="${cat[0]}" 
-                        th:text="${cat[1]}" 
-                        th:selected="${cat[0] != null and categoryId != null and cat[0].toString().equals(categoryId.toString())}">
-                    Chuyên mục
-                </option>
-            </select>
-            <button type="submit" class="btn btn-sm btn-primary">Xem</button>
-            <a class="btn btn-sm btn-outline" th:href="@{/news(date=${today})}">Hôm nay</a>
+        <form id="newsFilterForm" class="datebar__form" method="get" th:action="@{/news}">
+            <div class="datebar__field datebar__field--date">
+                <label class="label" for="newsDateInput">Ngày</label>
+                <input id="newsDateInput" type="date" name="date" th:value="${date}" required/>
+            </div>
+            <div class="datebar__field" id="fieldCategory" th:if="${categories != null}">
+                <label class="label" for="newsCategorySelect">Chuyên mục</label>
+                <select id="newsCategorySelect" name="categoryId" class="select-box">
+                    <option value="">Tất cả chuyên mục</option>
+                    <option th:each="cat : ${categories}"
+                            th:value="${cat[0]}"
+                            th:text="${cat[1]}"
+                            th:selected="${cat[0] != null and categoryId != null and cat[0].toString().equals(categoryId.toString())}">
+                        Chuyên mục
+                    </option>
+                </select>
+            </div>
+            <div class="datebar__field" id="fieldSource" th:if="${sources != null}">
+                <label class="label" for="newsSourceSelect">Nguồn</label>
+                <select id="newsSourceSelect" name="sourceId" class="select-box">
+                    <option value="">Tất cả nguồn</option>
+                    <option th:each="src : ${sources}"
+                            th:value="${src[0]}"
+                            th:text="${src[1]}"
+                            th:selected="${src[0] != null and sourceId != null and src[0].toString().equals(sourceId.toString())}">
+                        Nguồn
+                    </option>
+                </select>
+            </div>
+            <div class="datebar__actions">
+                <button type="submit" class="btn btn-sm btn-primary">Xem</button>
+                <a class="btn btn-sm btn-outline" th:href="@{/news(date=${today})}">Hôm nay</a>
+            </div>
         </form>
-        <span class="stats" th:text="${total} + ' bài viết'">0 bài viết</span>
+        <div class="datebar__meta">
+            <span class="stats" th:text="${total} + ' bài viết'">0 bài viết</span>
+            <label class="datebar__toggle"><input type="checkbox" id="toggleCategory" checked/> <span class="toggle-label-full">Chuyên mục</span><span class="toggle-label-short">Chuyên mục</span></label>
+            <label class="datebar__toggle"><input type="checkbox" id="toggleSource" checked/> <span class="toggle-label-full">Nguồn</span><span class="toggle-label-short">Nguồn</span></label>
+        </div>
     </div>
 
     <h1 class="section-title">
@@ -113,33 +137,41 @@
     (function () {
         var dateInput = document.getElementById('newsDateInput');
         var catSelect = document.getElementById('newsCategorySelect');
+        var srcSelect = document.getElementById('newsSourceSelect');
         var form = document.getElementById('newsFilterForm');
 
         function saveState() {
             if (dateInput) sessionStorage.setItem('newsDate', dateInput.value);
             if (catSelect) sessionStorage.setItem('newsCategoryId', catSelect.value);
+            if (srcSelect) sessionStorage.setItem('newsSourceId', srcSelect.value);
         }
         if (dateInput) dateInput.addEventListener('change', saveState);
         if (catSelect) catSelect.addEventListener('change', saveState);
+        if (srcSelect) srcSelect.addEventListener('change', saveState);
 
         // Lưu ngay khi load nếu URL có param.
         var urlParams = new URLSearchParams(window.location.search);
         if (dateInput && urlParams.has('date')) sessionStorage.setItem('newsDate', urlParams.get('date'));
         if (catSelect && urlParams.has('categoryId')) sessionStorage.setItem('newsCategoryId', urlParams.get('categoryId'));
+        if (srcSelect && urlParams.has('sourceId')) sessionStorage.setItem('newsSourceId', urlParams.get('sourceId'));
 
         // Khi load trang: nếu URL không có param nhưng sessionStorage có giá trị hợp lệ, redirect để giữ bộ lọc.
         var hasDateParam = urlParams.has('date');
         var hasCatParam = urlParams.has('categoryId');
+        var hasSrcParam = urlParams.has('sourceId');
 
         var savedDate = sessionStorage.getItem('newsDate');
         var savedCat = sessionStorage.getItem('newsCategoryId');
-        // categoryId rỗng nghĩa là "Tất cả chuyên mục" (không cần param trên URL)
+        var savedSrc = sessionStorage.getItem('newsSourceId');
+        // rỗng nghĩa là "Tất cả" (không cần param trên URL)
         var hasSavedCat = savedCat !== null && savedCat !== '';
+        var hasSavedSrc = savedSrc !== null && savedSrc !== '';
 
-        if ((!hasDateParam && savedDate) || (!hasCatParam && hasSavedCat)) {
+        if ((!hasDateParam && savedDate) || (!hasCatParam && hasSavedCat) || (!hasSrcParam && hasSavedSrc)) {
             var qs = [];
             if (savedDate) qs.push('date=' + encodeURIComponent(savedDate));
             if (hasSavedCat) qs.push('categoryId=' + encodeURIComponent(savedCat));
+            if (hasSavedSrc) qs.push('sourceId=' + encodeURIComponent(savedSrc));
             if (qs.length) {
                 var target = window.location.pathname + '?' + qs.join('&');
                 var current = window.location.pathname + window.location.search;
@@ -154,6 +186,50 @@
         if (dateInput && savedDate && !hasDateParam) dateInput.value = savedDate;
         if (catSelect && !hasCatParam) {
             catSelect.value = hasSavedCat ? savedCat : '';
+        }
+        if (srcSelect && !hasSrcParam) {
+            srcSelect.value = hasSavedSrc ? savedSrc : '';
+        }
+    })();
+    </script>
+    <script>
+    (function () {
+        var catToggle = document.getElementById('toggleCategory');
+        var srcToggle = document.getElementById('toggleSource');
+        var catField = document.getElementById('fieldCategory');
+        var srcField = document.getElementById('fieldSource');
+        var catSelect = document.getElementById('newsCategorySelect');
+        var srcSelect = document.getElementById('newsSourceSelect');
+
+        function applyToggle(toggle, field, select, key, filterKey, userAction) {
+            if (!toggle || !field) return;
+            var show = toggle.checked;
+            field.style.display = show ? '' : 'none';
+            if (select) {
+                select.disabled = !show;
+                if (!show && userAction) {
+                    select.value = '';
+                    if (filterKey) sessionStorage.setItem(filterKey, '');
+                }
+            }
+            localStorage.setItem(key, show ? '1' : '0');
+        }
+
+        if (catToggle) {
+            var savedCatShow = localStorage.getItem('showCategoryFilter');
+            if (savedCatShow === '0') catToggle.checked = false;
+            applyToggle(catToggle, catField, catSelect, 'showCategoryFilter', 'newsCategoryId', false);
+            catToggle.addEventListener('change', function () {
+                applyToggle(catToggle, catField, catSelect, 'showCategoryFilter', 'newsCategoryId', true);
+            });
+        }
+        if (srcToggle) {
+            var savedSrcShow = localStorage.getItem('showSourceFilter');
+            if (savedSrcShow === '0') srcToggle.checked = false;
+            applyToggle(srcToggle, srcField, srcSelect, 'showSourceFilter', 'newsSourceId', false);
+            srcToggle.addEventListener('change', function () {
+                applyToggle(srcToggle, srcField, srcSelect, 'showSourceFilter', 'newsSourceId', true);
+            });
         }
     })();
     </script>

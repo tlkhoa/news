@@ -119,6 +119,16 @@ public class ArticleContentExtractor {
             dropElementsByClass(doc, cls);
         }
 
+        // RFI (rfi.fr): thân bài nằm trong div.t-content__body, phần lead ở p.t-content__chapo
+        // và ảnh chính ở .t-content__main-media — chúng nằm ngoài body nên cần ghép lại.
+        String host = pageUrl != null ? pageUrl.getHost().toLowerCase() : "";
+        if (host.endsWith("rfi.fr")) {
+            ExtractedArticle rfi = extractRfi(doc, pageUrl);
+            if (rfi != null) {
+                return rfi;
+            }
+        }
+
         // Tìm khối nội dung chính theo selector hay gặp ở báo Việt Nam.
         Element best = null;
         int bestScore = 0;
@@ -149,6 +159,11 @@ public class ArticleContentExtractor {
             return null;
         }
 
+        // Nếu chọn trúng t-content__body (RFI hoặc trang tương tự), ghép thêm chapo/main-media.
+        if (best.hasClass("t-content__body")) {
+            return extractRfiFromBody(doc, pageUrl, best);
+        }
+
         StringBuilder sb = new StringBuilder();
         int[] imgCount = {0};
         String[] hero = {null};
@@ -161,6 +176,103 @@ public class ArticleContentExtractor {
         }
 
         return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractRfi(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.t-content__body, .t-content__body");
+        if (body == null) {
+            // Một số trang RFI cũ/cấu trúc khác vẫn dùng selector chung
+            return null;
+        }
+        return extractRfiFromBody(doc, pageUrl, body);
+    }
+
+    private ExtractedArticle extractRfiFromBody(Document doc, URL pageUrl, Element body) {
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element chapo = scope.selectFirst("p.t-content__chapo, .t-content__chapo");
+        if (chapo != null && !isDescendant(chapo, body)) {
+            cleanElement(chapo, pageUrl, sb, imgCount, hero);
+        }
+
+        Element mainMedia = scope.selectFirst(".t-content__main-media figure, .t-content__main-media .m-item-image, .t-content__main-media");
+        if (mainMedia != null && !isDescendant(mainMedia, body)) {
+            cleanElement(mainMedia, pageUrl, sb, imgCount, hero);
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        String text = deEntitize(textFromNodes(chapo, mainMedia, body)).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    /** Làm sạch và xuất một phần tử, giữ lại chính thẻ đó nếu là thẻ được phép. */
+    private static void cleanElement(Element el, URL pageUrl, StringBuilder sb,
+                                     int[] imgCount, String[] hero) {
+        if (el == null) return;
+        String tag = el.tagName().toLowerCase();
+        if (ALLOWED_TAGS.contains(tag)) {
+            if (tag.equals("img")) {
+                // Xử lý img qua cleanNode bằng cách bọc tạm
+                Element wrapper = new Element("div");
+                wrapper.appendChild(el.clone());
+                cleanNode(wrapper, pageUrl, sb, imgCount, hero);
+                return;
+            }
+            if (tag.equals("a")) {
+                String href = el.attr("href");
+                URL linkUri = resolveUrl(pageUrl, href == null ? "" : href);
+                if (linkUri != null) {
+                    sb.append("<a href=\"").append(escapeHtml(linkUri.toString())).append("\">");
+                } else {
+                    sb.append("<span>");
+                }
+                cleanNode(el, pageUrl, sb, imgCount, hero);
+                if (linkUri != null) {
+                    sb.append("</a>");
+                } else {
+                    sb.append("</span>");
+                }
+                return;
+            }
+            if (tag.equals("br")) { sb.append("<br/>"); return; }
+            if (tag.equals("hr")) { sb.append("<hr/>"); return; }
+            sb.append('<').append(tag).append('>');
+            cleanNode(el, pageUrl, sb, imgCount, hero);
+            sb.append("</").append(tag).append('>');
+            return;
+        }
+        cleanNode(el, pageUrl, sb, imgCount, hero);
+    }
+
+    private static boolean isDescendant(Element node, Element ancestor) {
+        if (node == null || ancestor == null) return false;
+        Element p = node.parent();
+        while (p != null) {
+            if (p == ancestor) return true;
+            p = p.parent();
+        }
+        return false;
+    }
+
+    private static String textFromNodes(Element... nodes) {
+        StringBuilder sb = new StringBuilder();
+        for (Element n : nodes) {
+            if (n == null) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(n.text());
+        }
+        return sb.toString();
     }
 
     /**
