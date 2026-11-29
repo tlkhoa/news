@@ -118,6 +118,7 @@
 			<artifactId>jsoup</artifactId>
 			<version>1.18.1</version>
 		</dependency>
+
 	</dependencies>
 
 	<build>

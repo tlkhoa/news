@@ -10,8 +10,16 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -195,12 +203,17 @@ public class ContentFetchService {
 
         int code = con.getResponseCode();
         if (code < 200 || code >= 400) {
-            // Một số trang (vd: RFI) chặn Java HTTP client bằng WAF/TLS fingerprint -> thử curl fallback.
+            // Một số trang (vd: RFI) chặn Java HTTP client bằng WAF/TLS fingerprint.
+            // Thử fallback bằng Java HttpClient (giống curl), rồi OkHttp trước khi bỏ cuộc.
             if (code == 403 || code == 401 || code == 429) {
-                System.err.println("[ContentFetch] HTTP " + code + " khi fetch " + urlStr + ", thử curl fallback");
-                String curlHtml = fetchHtmlWithCurl(urlStr);
-                if (curlHtml != null && !curlHtml.isBlank()) {
-                    return curlHtml;
+                System.err.println("[ContentFetch] HTTP " + code + " khi fetch " + urlStr + ", thử fallback HttpClient");
+                String fallback = fetchHtmlWithHttpClient(urlStr);
+                if (fallback == null || fallback.isBlank()) {
+                    System.err.println("[ContentFetch] thử fallback OkHttp url=" + urlStr);
+                    fallback = fetchHtmlWithOkHttp(urlStr);
+                }
+                if (fallback != null && !fallback.isBlank()) {
+                    return fallback;
                 }
             }
             throw new IOException("HTTP " + code);
@@ -278,49 +291,106 @@ public class ContentFetchService {
         }
     }
 
-    /**
-     * Fallback khi Java HTTP client bị WAF chặn (vd: RFI trả 403 với HttpURLConnection/HttpClient).
-     * Dùng curl.exe nếu có sẵn trên máy.
+        /**
+     * Fallback dùng Java 11 HttpClient, cấu hình tối giản giống curl để tăng khả năng qua WAF.
      */
-    private String fetchHtmlWithCurl(String urlStr) {
-        String[] cmd = {
-                "curl.exe", "-sL", "--compressed",
-                "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "-H", "Accept-Language: vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
-                "--max-time", "20",
-                urlStr
-        };
+    private String fetchHtmlWithHttpClient(String urlStr) {
         try {
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
+            HttpClient client = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_2)
+                    .followRedirects(HttpClient.Redirect.NORMAL)
+                    .connectTimeout(Duration.ofMillis(HTTP_TIMEOUT_MS))
+                    .build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(urlStr))
+                    .timeout(Duration.ofMillis(HTTP_TIMEOUT_MS))
+                    .header("User-Agent", "curl/8.4.0")
+                    .header("Accept", "*/*")
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            int code = resp.statusCode();
+            if (code < 200 || code >= 400) {
+                System.err.println("[ContentFetch] HttpClient fallback HTTP " + code + " url=" + urlStr);
+                return null;
+            }
+            byte[] body = resp.body() == null ? new byte[0] : resp.body();
+            if (body.length > MAX_RESPONSE_BYTES) {
+                throw new IOException("Response exceeds " + MAX_RESPONSE_BYTES + " bytes");
+            }
+            String contentEncoding = resp.headers().firstValue("Content-Encoding").orElse(null);
+            InputStream decoded = new java.io.ByteArrayInputStream(body);
+            if (contentEncoding != null) {
+                String encoding = contentEncoding.toLowerCase(Locale.ROOT);
+                String[] encodings = encoding.split(",");
+                for (int i = encodings.length - 1; i >= 0; i--) {
+                    String item = encodings[i].trim();
+                    if (item.isEmpty() || "identity".equals(item)) continue;
+                    if ("gzip".equals(item) || "x-gzip".equals(item)) {
+                        decoded = new GZIPInputStream(decoded);
+                    } else if ("deflate".equals(item)) {
+                        decoded = new InflaterInputStream(decoded);
+                    } else {
+                        System.err.println("[ContentFetch] HttpClient fallback unsupported encoding: " + item);
+                        return null;
+                    }
+                }
+            }
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            try (InputStream in = p.getInputStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                int total = 0;
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            try (InputStream in = decoded) {
                 while ((n = in.read(buf)) != -1) {
                     total += n;
                     if (total > MAX_RESPONSE_BYTES) {
-                        p.destroyForcibly();
-                        throw new IOException("curl response exceeds " + MAX_RESPONSE_BYTES + " bytes");
+                        throw new IOException("Response exceeds " + MAX_RESPONSE_BYTES + " bytes");
                     }
                     bos.write(buf, 0, n);
                 }
             }
-            int exit = p.waitFor();
-            if (exit != 0) {
-                System.err.println("[ContentFetch] curl fallback exit=" + exit + " url=" + urlStr);
-                return null;
-            }
             return bos.toString(StandardCharsets.UTF_8);
         } catch (Exception e) {
-            System.err.println("[ContentFetch] curl fallback lỗi url=" + urlStr + " | " + e.getMessage());
+            System.err.println("[ContentFetch] HttpClient fallback lỗi url=" + urlStr + " | " + e.getMessage());
             return null;
         }
     }
 
     /**
+     * Fallback dùng OkHttp với header tối giản giống curl.
+     */
+    private String fetchHtmlWithOkHttp(String urlStr) {
+        try {
+            OkHttpClient client = new OkHttpClient.Builder()
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .connectTimeout(Duration.ofMillis(HTTP_TIMEOUT_MS))
+                    .readTimeout(Duration.ofMillis(HTTP_TIMEOUT_MS))
+                    .build();
+            Request request = new Request.Builder()
+                    .url(urlStr)
+                    .header("User-Agent", "curl/8.4.0")
+                    .header("Accept", "*/*")
+                    .get()
+                    .build();
+            try (Response resp = client.newCall(request).execute()) {
+                int code = resp.code();
+                if (code < 200 || code >= 400) {
+                    System.err.println("[ContentFetch] OkHttp fallback HTTP " + code + " url=" + urlStr);
+                    return null;
+                }
+                byte[] body = resp.body() == null ? new byte[0] : resp.body().bytes();
+                if (body.length > MAX_RESPONSE_BYTES) {
+                    throw new IOException("Response exceeds " + MAX_RESPONSE_BYTES + " bytes");
+                }
+                return new String(body, StandardCharsets.UTF_8);
+            }
+        } catch (Exception e) {
+            System.err.println("[ContentFetch] OkHttp fallback lỗi url=" + urlStr + " | " + e.getMessage());
+            return null;
+        }
+    }
+
+/**
      * Trích xuất phần文章 chính từ HTML bằng regex (không dùng Jsoup).
      * Chiến thuật:
      *   1. Loại bỏ script/style/noscript và các thẻ không cần.
