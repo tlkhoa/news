@@ -145,8 +145,9 @@ public class ArticleContentExtractor {
             }
         }
 
-        // Công an Nhân dân (cand.com.vn): sapo nằm ngoài article__body, body có toolbar/features cần loại bỏ.
-        if (host.endsWith("cand.com.vn")) {
+        // Công an Nhân dân (cand.vn): sapo nằm ngoài article__body, body có toolbar/features cần loại bỏ.
+        boolean isCAND = sourceName != null && sourceName.toLowerCase().contains("công an nhân dân");
+        if (host.endsWith("cand.vn") || isCAND) {
             ExtractedArticle cand = extractCand(doc, pageUrl);
             if (cand != null) {
                 return cand;
