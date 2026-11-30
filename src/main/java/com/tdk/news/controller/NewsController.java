@@ -90,7 +90,12 @@ public class NewsController {
 
     /** Trang đọc chi tiết 1 bài viết (responsive, dễ đọc trên điện thoại). */
     @GetMapping("/news/{id}")
-    public String detail(@PathVariable Long id, Model model, RedirectAttributes redirect) {
+    public String detail(@PathVariable Long id,
+                         @RequestParam(name = "categoryId", required = false) Integer filterCategoryId,
+                         @RequestParam(name = "sourceId", required = false) Integer filterSourceId,
+                         @RequestParam(name = "date", required = false) String filterDate,
+                         Model model,
+                         RedirectAttributes redirect) {
         Optional<NewsArticle> articleOpt = articleRepository.findById(id);
         if (articleOpt.isEmpty()) {
             redirect.addFlashAttribute("error", "Không tìm thấy bài viết.");
@@ -121,13 +126,20 @@ public class NewsController {
         model.addAttribute("pageTitle", article.getTitle());
         model.addAttribute("article", article);
         model.addAttribute("today", LocalDate.now(ZoneId.of("Asia/Saigon")));
-        // Giữ lại bộ lọc chuyên mục / ngày khi quay lại danh sách
-        if (article.getCategoryId() != null) {
+        // Giữ lại bộ lọc khi quay lại danh sách.
+        // Nếu có filter params từ trang danh sách thì ưu tiên dùng chúng (giữ đúng trạng thái "Tất cả chuyên mục"...).
+        if (filterDate != null && !filterDate.isBlank()) {
+            model.addAttribute("categoryId", filterCategoryId);
+            model.addAttribute("sourceId", filterSourceId);
+            model.addAttribute("date", LocalDate.parse(filterDate));
+        } else {
+            // Fallback cho truy cập trực tiếp: dùng chuyên mục/ngày của bài viết.
             model.addAttribute("categoryId", article.getCategoryId());
+            model.addAttribute("sourceId", null);
+            model.addAttribute("date", article.getPublishedAt() != null
+                    ? article.getPublishedAt().toLocalDate()
+                    : LocalDate.now(ZoneId.of("Asia/Saigon")));
         }
-        model.addAttribute("date", article.getPublishedAt() != null
-                ? article.getPublishedAt().toLocalDate()
-                : LocalDate.now(ZoneId.of("Asia/Saigon")));
         return "detail";
     }
 

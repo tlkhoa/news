@@ -98,6 +98,7 @@ public class RssCollectionService {
     private final CollectionLogRepository collectionLogRepository;
     private final DailyStatisticsRepository dailyStatisticsRepository;
     private final KeepAliveService keepAliveService;
+    private final ContentFetchService contentFetchService;
     // DocumentBuilder KHÔNG an toàn luồng -> mỗi luồng tự giữ một bản sao để cho phép
     // cập nhật nhiều nguồn cùng lúc mà không bị xung đột khi parse RSS/XML.
     private final ThreadLocal<DocumentBuilder> builderThreadLocal;
@@ -163,6 +164,7 @@ public class RssCollectionService {
                                 CollectionLogRepository collectionLogRepository,
                                 DailyStatisticsRepository dailyStatisticsRepository,
                                 KeepAliveService keepAliveService,
+                                ContentFetchService contentFetchService,
                                 PlatformTransactionManager transactionManager) throws Exception {
         this.sourceRepository = sourceRepository;
         this.articleRepository = articleRepository;
@@ -172,6 +174,7 @@ public class RssCollectionService {
         this.collectionLogRepository = collectionLogRepository;
         this.dailyStatisticsRepository = dailyStatisticsRepository;
         this.keepAliveService = keepAliveService;
+        this.contentFetchService = contentFetchService;
         this.builderThreadLocal = ThreadLocal.withInitial(() -> {
             try {
                 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -379,6 +382,13 @@ public class RssCollectionService {
                     continue;
                 }
 
+                // Resolve link tổng hợp (Google News/Bing News) sang URL publisher gốc.
+                String resolvedLink = contentFetchService.resolvePublisherUrl(link);
+                if (resolvedLink != null && !resolvedLink.isBlank() && !resolvedLink.equals(link)) {
+                    log.info("[RSS] Resolved aggregator link: " + link + " -> " + resolvedLink);
+                    link = resolvedLink;
+                }
+
                 // Bỏ qua URL đã tồn tại trong DB để tránh xử lý trùng và ghi log sai số bài chèn mới.
                 if (articleRepository.urlExists(link)) {
                     skippedExisting++;
@@ -411,7 +421,7 @@ public class RssCollectionService {
                     String html = fetchHtml(link);
                     if (html != null && !html.isBlank()) {
                         URL pageUrl = new URL(link);
-                        ArticleContentExtractor.ExtractedArticle extracted = contentExtractor.extract(html, pageUrl);
+                        ArticleContentExtractor.ExtractedArticle extracted = contentExtractor.extract(html, pageUrl, sourceName);
                         if (extracted != null && extracted.textLength >= 200) {
                             fullContentHtml = extracted.html;
                             log.info("[RSS] Trích xuất toàn văn OK: " + link
@@ -973,6 +983,7 @@ public class RssCollectionService {
      * Fetch HTML có hỗ trợ cookie challenge (document.cookie + window.location.reload) của một số CDN/WAF
      * như laodong.vn: lần đầu nhận trang challenge, tự đặt cookie và gọi lại một lần.
      * Trang short-video không có nội dung văn bản để trích xuất nên bỏ qua luôn.
+     * Phần lấy HTTP được kế thừa/tái sử dụng từ {@link ContentFetchService#fetchHtml(String, String)}.
      */
     private String fetchHtml(String urlStr, String cookieHeader, boolean retriedChallenge) throws IOException {
         if (urlStr != null && urlStr.matches("(?i).*/short-video/.*")) {
@@ -985,47 +996,16 @@ public class RssCollectionService {
             log.info("[RSS] Bỏ qua lấy toàn văn cho link tổng hợp: " + urlStr);
             return null;
         }
-        URL url = new URL(urlStr);
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("GET");
-        con.setRequestProperty("User-Agent", USER_AGENT);
-        con.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-        if (cookieHeader != null && !cookieHeader.isBlank()) {
-            con.setRequestProperty("Cookie", cookieHeader);
-        }
-        con.setConnectTimeout(HTTP_TIMEOUT_MS);
-        con.setReadTimeout(HTTP_TIMEOUT_MS);
-        con.setInstanceFollowRedirects(true);
 
-        int code = con.getResponseCode();
-        if (code < 200 || code >= 400) {
-            throw new IOException("HTTP " + code);
-        }
-
-        try (InputStream in = con.getInputStream()) {
-            byte[] buf = new byte[8192];
-            int total = 0;
-            StringBuilder sb = new StringBuilder();
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                sb.append(new String(buf, 0, read, StandardCharsets.UTF_8));
-                total += read;
-                if (total > MAX_RESPONSE_BYTES) {
-                    throw new IOException("Phản hồi quá lớn (> " + MAX_RESPONSE_BYTES + " bytes)");
-                }
+        String html = contentFetchService.fetchHtml(urlStr, cookieHeader);
+        if (!retriedChallenge) {
+            String challengeCookie = extractJsCookieChallenge(html);
+            if (challengeCookie != null) {
+                log.info("[RSS] Phát hiện cookie challenge khi lấy toàn văn, thử lại với cookie: " + urlStr);
+                return fetchHtml(urlStr, challengeCookie, true);
             }
-            String html = sb.toString();
-            if (!retriedChallenge) {
-                String challengeCookie = extractJsCookieChallenge(html);
-                if (challengeCookie != null) {
-                    log.info("[RSS] Phát hiện cookie challenge khi lấy toàn văn, thử lại với cookie: " + urlStr);
-                    return fetchHtml(urlStr, challengeCookie, true);
-                }
-            }
-            return html;
-        } finally {
-            con.disconnect();
         }
+        return html;
     }
 
     /**

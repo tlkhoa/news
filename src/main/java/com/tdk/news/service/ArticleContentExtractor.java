@@ -72,6 +72,10 @@ public class ArticleContentExtractor {
         DROP_CLASSES.add("box-relate");
         DROP_CLASSES.add("relate");
         DROP_CLASSES.add("gg-prefer");
+        // Từ khóa/tag bài viết
+        DROP_CLASSES.add("article__tag");
+        DROP_CLASSES.add("box-tag");
+        DROP_CLASSES.add("article-tags");
     }
 
     private static final String[] CONTENT_SELECTORS = {
@@ -111,6 +115,10 @@ public class ArticleContentExtractor {
      *    mọi thuộc tính ngoài src/alt/href bị loại bỏ, URL tương đối chuyển thành tuyệt đối.
      */
     public ExtractedArticle extract(String html, URL pageUrl) {
+        return extract(html, pageUrl, null);
+    }
+
+    public ExtractedArticle extract(String html, URL pageUrl, String sourceName) {
         Document doc = Jsoup.parse(html, pageUrl.toString());
 
         // Xoá phần nhiễu: script, style, quảng cáo, navigation, bình luận…
@@ -126,6 +134,31 @@ public class ArticleContentExtractor {
             ExtractedArticle rfi = extractRfi(doc, pageUrl);
             if (rfi != null) {
                 return rfi;
+            }
+        }
+
+        // Báo Tin tức (TTXVN, baotintuc.vn): sapo nằm ngoài article__body, cần ghép sapo + body.
+        if (host.endsWith("baotintuc.vn")) {
+            ExtractedArticle btt = extractBaotintuc(doc, pageUrl);
+            if (btt != null) {
+                return btt;
+            }
+        }
+
+        // Công an Nhân dân (cand.com.vn): sapo nằm ngoài article__body, body có toolbar/features cần loại bỏ.
+        if (host.endsWith("cand.com.vn")) {
+            ExtractedArticle cand = extractCand(doc, pageUrl);
+            if (cand != null) {
+                return cand;
+            }
+        }
+
+        // Dân Việt (danviet.vn): sapo/body có selector riêng.
+        boolean isDanVietSource = sourceName != null && sourceName.toLowerCase().contains("dân việt");
+        if (host.endsWith("danviet.vn") || isDanVietSource) {
+            ExtractedArticle dv = extractDanviet(doc, pageUrl);
+            if (dv != null) {
+                return dv;
             }
         }
 
@@ -208,6 +241,123 @@ public class ArticleContentExtractor {
         cleanNode(body, pageUrl, sb, imgCount, hero);
 
         String text = deEntitize(textFromNodes(chapo, mainMedia, body)).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractBaotintuc(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.article__body[itemprop=articleBody], div.article__body.zce-content-body, div[itemprop=articleBody]");
+        if (body == null) {
+            return null;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        // Sapo (lead) nằm ngoài body.
+        Element sapo = scope.selectFirst("div.article__sapo, .article__sapo, p.article__sapo");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            // Bọc sapo thành <p><strong>...</strong></p> nếu là text thuần, hoặc clean nguyên phần tử.
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractCand(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.article__body[itemprop=articleBody], div.article__body.zce-content-body, div[itemprop=articleBody]");
+        if (body == null) {
+            return null;
+        }
+
+        // Loại bỏ toolbar/features/share in-body của CAND.
+        body.select(".features, .article__tool, .box-share, .social-share, .related-news, .article__tag, .box-tag").remove();
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("div.article__sapo, .article__sapo, p.article__sapo");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractDanviet(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.entry-body[data-role=content], div.entry-body, div.dt-content .entry-body");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(".box-related, .related-news, .tags, .line-share, .header_detail, .ads-footer-content, .article__tag, .box-tag").remove();
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element scope = doc.body();
+
+        Element sapo = doc.selectFirst("[data-role=sapo], .detail-sapo, .dt-sapo");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
         int textLen = text.length();
         if (textLen < 200) {
             return null;
@@ -393,11 +543,28 @@ public class ArticleContentExtractor {
             }
 
             if (tag.equals("img")) {
-                String src = el.attr("data-src");
+                String src = firstNonBlank(
+                    el.attr("data-large-src"),
+                    el.attr("data-original"),
+                    el.attr("data-src"),
+                    el.attr("data-lazy-src")
+                );
                 if (src == null || src.isBlank()) {
                     src = el.attr("src");
                 }
-                if (src == null || src.isBlank()) {
+                // Bỏ qua ảnh placeholder data:image/...
+                if (src != null && src.toLowerCase().startsWith("data:image/")) {
+                    String real = firstNonBlank(
+                        el.attr("data-large-src"),
+                        el.attr("data-original"),
+                        el.attr("data-src"),
+                        el.attr("data-lazy-src")
+                    );
+                    if (real != null && !real.isBlank()) {
+                        src = real;
+                    }
+                }
+                if (src == null || src.isBlank() || src.toLowerCase().startsWith("data:image/")) {
                     continue;
                 }
                 URL imgUri = resolveUrl(pageUrl, src);
@@ -471,6 +638,14 @@ public class ArticleContentExtractor {
     }
 
     /* ---------- Helpers ---------- */
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) return null;
+        for (String v : values) {
+            if (v != null && !v.isBlank()) return v;
+        }
+        return null;
+    }
 
     private static URL resolveUrl(URL base, String spec) {
         try {

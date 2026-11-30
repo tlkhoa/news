@@ -570,6 +570,21 @@
         }
     })();
 
+    function buildNewsDetailUrl(id) {
+        var params = new URLSearchParams(window.location.search);
+        var dateEl = document.getElementById('newsDateInput');
+        var catEl = document.getElementById('newsCategorySelect');
+        var srcEl = document.getElementById('newsSourceSelect');
+        var date = (dateEl && dateEl.value) ? dateEl.value : params.get('date');
+        var cat = catEl ? catEl.value : (params.get('categoryId') || '');
+        var src = srcEl ? srcEl.value : (params.get('sourceId') || '');
+        var qs = [];
+        if (date) qs.push('date=' + encodeURIComponent(date));
+        if (cat) qs.push('categoryId=' + encodeURIComponent(cat));
+        if (src) qs.push('sourceId=' + encodeURIComponent(src));
+        return '/news/' + id + (qs.length ? '?' + qs.join('&') : '');
+    }
+
     // ---------- Gán sự kiện cho danh sách tin (thay vì inline HTML onclick) ----------
     document.addEventListener('DOMContentLoaded', function () {
         // Click item tin tức -> chuyển trang chi tiết (trừ khi click từ nút TTS).
@@ -578,7 +593,7 @@
                 if (e.target.closest('.tts-btn')) return;
                 var id = card.getAttribute('data-id');
                 console.log('[ListTTS] card click id=', id);
-                location.href = '/news/' + id;
+                location.href = buildNewsDetailUrl(id);
             });
         });
 
@@ -606,7 +621,7 @@
     // ---------- Chuyển trang chi tiết khi click item tin ----------
     window.openArticle = function (id) {
         console.log('[ListTTS] openArticle called id=', id);
-        location.href = '/news/' + id;
+        location.href = buildNewsDetailUrl(id);
     };
 
     // ---------- TTS (Text-to-Speech) cho DANH SÁCH tin tức ----------

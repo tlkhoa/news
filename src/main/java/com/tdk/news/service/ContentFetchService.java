@@ -1,5 +1,7 @@
 package com.tdk.news.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tdk.news.repository.ArticleRepository;
 import com.tdk.news.service.ArticleContentExtractor;
 import java.io.BufferedReader;
@@ -12,6 +14,7 @@ import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -22,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -54,6 +58,12 @@ public class ContentFetchService {
     private static final int MAX_RESPONSE_BYTES = 2_000_000; // 2 MB
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final HttpClient GNEWS_HTTP_CLIENT = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(20))
+            .build();
 
     // Các thẻ/xu hướng cần loại bỏ (quảngardt, thanh điều hướng, ...).
     private static final String[] REMOVE_TAGS = {
@@ -139,10 +149,15 @@ public class ContentFetchService {
             return null;
         }
 
-        System.err.println("[ContentFetch] id=" + id + " force=" + force + " url=" + url);
+        String resolvedUrl = resolvePublisherUrl(url);
+        if (!resolvedUrl.equals(url)) {
+            System.err.println("[ContentFetch] id=" + id + " resolved aggregator URL: " + url + " -> " + resolvedUrl);
+        }
+
+        System.err.println("[ContentFetch] id=" + id + " force=" + force + " url=" + resolvedUrl);
 
         try {
-            String html = fetchHtml(url);
+            String html = fetchHtml(resolvedUrl);
             if (html == null || html.isBlank()) {
                 System.err.println("[ContentFetch] id=" + id + " fetchHtml trả về null/blank");
                 return null;
@@ -150,8 +165,8 @@ public class ContentFetchService {
             System.err.println("[ContentFetch] id=" + id + " fetchHtml OK, length=" + html.length());
 
             // Dùng cùng phương pháp trích xuất với chức năng cập nhật danh sách tin tức (ArticleContentExtractor / Jsoup)
-            URL pageUrl = new URL(url);
-            ArticleContentExtractor.ExtractedArticle extracted = articleContentExtractor.extract(html, pageUrl);
+            URL pageUrl = new URL(resolvedUrl);
+            ArticleContentExtractor.ExtractedArticle extracted = articleContentExtractor.extract(html, pageUrl, article.getSourceName());
             if (extracted == null || extracted.textLength < 200) {
                 System.err.println("[ContentFetch] id=" + id + " extractor trả về null/quá ngắn (textLength="
                         + (extracted == null ? 0 : extracted.textLength) + ")");
@@ -171,8 +186,345 @@ public class ContentFetchService {
         }
     }
 
+    /** Kiểm tra URL có phải link tổng hợp (Google News/Bing News) không. */
+    public static boolean isAggregatorUrl(String urlStr) {
+        if (urlStr == null) return false;
+        return urlStr.matches("(?i)https?://(news\\.google\\.com|www\\.bing\\.com)/.*");
+    }
+
+    /**
+     * Resolve URL tổng hợp (Google News/Bing News) sang URL publisher gốc (best-effort).
+     * Trả về URL gốc nếu resolve được; nếu không trả về urlStr ban đầu.
+     */
+    public String resolvePublisherUrl(String urlStr) {
+        if (urlStr == null || urlStr.isBlank()) return urlStr;
+        if (!isAggregatorUrl(urlStr)) return urlStr;
+
+        try {
+//            // 1) Thử theo HTTP redirect (nếu có).
+//            String redirected = resolveByHttpRedirect(urlStr);
+//            if (isUsablePublisherUrl(redirected, urlStr)) {
+//                return redirected;
+//            }
+//
+//            // 2) Fetch HTML và tìm meta refresh / canonical / og:url / link ngoài.
+//            String html = fetchHtml(urlStr, null);
+//            if (html != null && !html.isBlank()) {
+//                String fromHtml = extractPublisherUrlFromHtml(html, urlStr);
+//                if (isUsablePublisherUrl(fromHtml, urlStr)) {
+//                    return fromHtml;
+//                }
+//            }
+//
+//            // 3) Google News CBMi: thử decode base64 protobuf để lấy URL trực tiếp (định dạng cũ).
+//            String decoded = decodeGoogleNewsUrl(urlStr);
+//            if (isUsablePublisherUrl(decoded, urlStr)) {
+//                return decoded;
+//            }
+//
+//            // 4) Google News định dạng mới: batchexecute (Fbv4je) best-effort.
+//            if (urlStr.toLowerCase(Locale.ROOT).contains("news.google.com/")) {
+//                String batchResolved = resolveGoogleNewsByBatchExecute(urlStr);
+//                if (isUsablePublisherUrl(batchResolved, urlStr)) {
+//                    return batchResolved;
+//                }
+//            }
+            String newurl= GoogleNewsUrlResolver.resolve(urlStr);
+            return  newurl;
+        } catch (Exception e) {
+            System.err.println("[ContentFetch] Không resolve được aggregator URL: " + urlStr + " | " + e.getMessage());
+        }
+        return urlStr;
+    }
+
+    private boolean isUsablePublisherUrl(String candidate, String original) {
+        if (candidate == null || candidate.isBlank()) return false;
+        if (candidate.equals(original)) return false;
+        if (isAggregatorUrl(candidate)) return false;
+        return candidate.startsWith("http://") || candidate.startsWith("https://");
+    }
+
+    private String resolveByHttpRedirect(String urlStr) {
+        // Với Google News, dùng batchexecute (Fbv4je) theo mẫu người dùng cung cấp.
+        if (urlStr != null && urlStr.toLowerCase(Locale.ROOT).contains("news.google.com/")) {
+            try {
+                URI uri = URI.create(urlStr);
+                String path = uri.getPath();
+                String articleId = path.substring(path.lastIndexOf('/') + 1);
+                if (articleId.isBlank()) {
+                    return null;
+                }
+
+                String articlePage = "https://news.google.com/rss/articles/" + articleId;
+
+                HttpRequest getRequest = HttpRequest.newBuilder()
+                        .uri(URI.create(articlePage))
+                        .timeout(Duration.ofSeconds(30))
+                        .header("User-Agent", USER_AGENT)
+                        .header("Cookie", "CONSENT=YES+cb; SOCS=CAI")
+                        .GET()
+                        .build();
+
+                HttpResponse<String> getResponse = GNEWS_HTTP_CLIENT.send(getRequest, HttpResponse.BodyHandlers.ofString());
+                String html = getResponse.body();
+
+                String finalHost = getResponse.uri().getHost();
+                if (finalHost != null && !finalHost.toLowerCase(Locale.ROOT).endsWith("google.com")) {
+                    return getResponse.uri().toString();
+                }
+
+                String signature = extractRegexGroup(html, "data-n-a-sg=\"([^\"]+)\"");
+                String timestamp = extractRegexGroup(html, "data-n-a-ts=\"([^\"]+)\"");
+                if (signature == null || timestamp == null) {
+                    return null;
+                }
+
+                String quotedId = JSON_MAPPER.writeValueAsString(articleId);
+                String quotedSignature = JSON_MAPPER.writeValueAsString(signature);
+
+                String inner = "[\"garturlreq\","
+                        + "[[\"X\",\"X\",[\"X\",\"X\"],"
+                        + "null,null,1,1,\"US:en\",null,1,"
+                        + "null,null,null,null,null,0,1],"
+                        + "\"X\",\"X\",1,[1,1,1],1,1,"
+                        + "null,0,0,null,0],"
+                        + quotedId + ","
+                        + timestamp + ","
+                        + quotedSignature
+                        + "]";
+
+                List<Object> requestData = Arrays.asList(
+                        Arrays.asList(
+                                Arrays.asList("Fbv4je", inner, null, "generic")
+                        )
+                );
+
+                String jsonBody = JSON_MAPPER.writeValueAsString(requestData);
+                String formBody = "f.req=" + URLEncoder.encode(jsonBody, StandardCharsets.UTF_8);
+
+                HttpRequest postRequest = HttpRequest.newBuilder()
+                        .uri(URI.create("https://news.google.com/_/DotsSplashUi/data/batchexecute"))
+                        .timeout(Duration.ofSeconds(30))
+                        .header("User-Agent", USER_AGENT)
+                        .header("Cookie", "CONSENT=YES+cb; SOCS=CAI")
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString(formBody))
+                        .build();
+
+                HttpResponse<String> postResponse = GNEWS_HTTP_CLIENT.send(postRequest, HttpResponse.BodyHandlers.ofString());
+                if (postResponse.statusCode() != 200) {
+                    return null;
+                }
+
+                String response = postResponse.body();
+                int jsonStart = response.indexOf("[[");
+                if (jsonStart < 0) return null;
+                response = response.substring(jsonStart);
+
+                JsonNode root = JSON_MAPPER.readTree(response);
+                JsonNode row = root.get(0);
+                String resultJson = row.get(2).asText();
+                JsonNode result = JSON_MAPPER.readTree(resultJson);
+                if (result.size() < 2) return null;
+
+                String publisherUrl = result.get(1).asText();
+                return isUsablePublisherUrl(publisherUrl, urlStr) ? publisherUrl : null;
+            } catch (Exception e) {
+                System.err.println("[ContentFetch] Google News resolve failed: " + e.getMessage());
+                return null;
+            }
+        }
+
+        // Fallback: HTTP redirect thông thường cho aggregator khác.
+        HttpURLConnection con = null;
+        try {
+            URL url = new URL(urlStr);
+            con = (HttpURLConnection) url.openConnection();
+            con.setRequestMethod("GET");
+            con.setInstanceFollowRedirects(false);
+            con.setConnectTimeout(HTTP_TIMEOUT_MS);
+            con.setReadTimeout(HTTP_TIMEOUT_MS);
+            con.setRequestProperty("User-Agent", USER_AGENT);
+            con.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+            int code = con.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = con.getHeaderField("Location");
+                if (loc != null && !loc.isBlank()) {
+                    return new URL(url, loc).toString();
+                }
+            }
+            URL finalUrl = con.getURL();
+            if (finalUrl != null && !finalUrl.toString().equals(urlStr)) {
+                return finalUrl.toString();
+            }
+        } catch (Exception ignore) {
+        } finally {
+            if (con != null) con.disconnect();
+        }
+        return null;
+    }
+
+    private String extractPublisherUrlFromHtml(String html, String baseUrl) {
+        if (html == null) return null;
+        // meta refresh
+        Matcher mr = Pattern.compile("(?i)<meta[^>]+http-equiv=[\"']?refresh[\"']?[^>]+content=[\"'][^\"']*url=([^\"'>\\s]+)", Pattern.CASE_INSENSITIVE).matcher(html);
+        if (mr.find()) {
+            String u = mr.group(1).trim();
+            if (isUsablePublisherUrl(u, baseUrl)) return u;
+        }
+        // canonical / og:url / twitter:url
+        String[] patterns = {
+            "(?i)<link[^>]+rel=[\"']canonical[\"'][^>]+href=[\"']([^\"']+)[\"']",
+            "(?i)<meta[^>]+property=[\"']og:url[\"'][^>]+content=[\"']([^\"']+)[\"']",
+            "(?i)<meta[^>]+name=[\"']twitter:url[\"'][^>]+content=[\"']([^\"']+)[\"']"
+        };
+        for (String p : patterns) {
+            Matcher m = Pattern.compile(p).matcher(html);
+            if (m.find()) {
+                String u = m.group(1).trim();
+                if (isUsablePublisherUrl(u, baseUrl)) return u;
+            }
+        }
+        // anchor ngoài domain google/bing
+        Matcher a = Pattern.compile("(?i)<a[^>]+href=[\"'](https?://[^\"']+)[\"']", Pattern.CASE_INSENSITIVE).matcher(html);
+        while (a.find()) {
+            String u = a.group(1).trim();
+            if (isUsablePublisherUrl(u, baseUrl) && !u.contains("google.com") && !u.contains("bing.com") && !u.contains("gstatic.com")) {
+                return u;
+            }
+        }
+        return null;
+    }
+
+    private String decodeGoogleNewsUrl(String urlStr) {
+        try {
+            // Trích article ID từ /rss/articles/{ID} hoặc /articles/{ID}
+            Matcher m = Pattern.compile("/(?:rss/)?articles/([A-Za-z0-9_-]+)").matcher(urlStr);
+            if (!m.find()) return null;
+            String aid = m.group(1);
+            String s = aid.replace('-', '+').replace('_', '/');
+            int pad = (4 - (s.length() % 4)) % 4;
+            for (int i = 0; i < pad; i++) s += '=';
+            byte[] bytes = java.util.Base64.getDecoder().decode(s);
+            // Tìm URL http(s) trực tiếp trong protobuf bytes (một số định dạng cũ)
+            String ascii = new String(bytes, StandardCharsets.ISO_8859_1);
+            Matcher um = Pattern.compile("https?://[^\\s\"'<>\\x00]+").matcher(ascii);
+            while (um.find()) {
+                String u = um.group();
+                if (isUsablePublisherUrl(u, urlStr)) return u;
+            }
+            // Định dạng mới (AU_yqL...) cần batchexecute decode; chưa có URL trực tiếp.
+        } catch (Exception ignore) {
+        }
+        return null;
+    }
+
+    /**
+     * Resolve Google News article URL bằng batchexecute (best-effort).
+     * Dựa trên signature/timestamp từ trang article và RPC Fbv4je.
+     */
+    private String resolveGoogleNewsByBatchExecute(String googleNewsUrl) {
+        try {
+            URI uri = URI.create(googleNewsUrl);
+            String path = uri.getPath();
+            String articleId = path.substring(path.lastIndexOf('/') + 1);
+            if (articleId.isBlank()) {
+                return null;
+            }
+
+            String articlePage = "https://news.google.com/rss/articles/" + articleId;
+
+            HttpRequest getRequest = HttpRequest.newBuilder()
+                    .uri(URI.create(articlePage))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("User-Agent", USER_AGENT)
+                    .header("Cookie", "CONSENT=YES+cb; SOCS=CAI")
+                    .GET()
+                    .build();
+
+            HttpResponse<String> getResponse = GNEWS_HTTP_CLIENT.send(getRequest, HttpResponse.BodyHandlers.ofString());
+            String html = getResponse.body();
+
+            String finalHost = getResponse.uri().getHost();
+            if (finalHost != null && !finalHost.toLowerCase(Locale.ROOT).endsWith("google.com")) {
+                return getResponse.uri().toString();
+            }
+
+            String signature = extractRegexGroup(html, "data-n-a-sg=\"([^\"]+)\"");
+            String timestamp = extractRegexGroup(html, "data-n-a-ts=\"([^\"]+)\"");
+            if (signature == null || timestamp == null) {
+                return null;
+            }
+
+            String quotedId = JSON_MAPPER.writeValueAsString(articleId);
+            String quotedSignature = JSON_MAPPER.writeValueAsString(signature);
+
+            String inner = "[\"garturlreq\","
+                    + "[[\"X\",\"X\",[\"X\",\"X\"],"
+                    + "null,null,1,1,\"US:en\",null,1,"
+                    + "null,null,null,null,null,0,1],"
+                    + "\"X\",\"X\",1,[1,1,1],1,1,"
+                    + "null,0,0,null,0],"
+                    + quotedId + ","
+                    + timestamp + ","
+                    + quotedSignature
+                    + "]";
+
+            List<Object> requestData = Arrays.asList(
+                    Arrays.asList(
+                            Arrays.asList("Fbv4je", inner, null, "generic")
+                    )
+            );
+
+            String jsonBody = JSON_MAPPER.writeValueAsString(requestData);
+            String formBody = "f.req=" + URLEncoder.encode(jsonBody, StandardCharsets.UTF_8);
+
+            HttpRequest postRequest = HttpRequest.newBuilder()
+                    .uri(URI.create("https://news.google.com/_/DotsSplashUi/data/batchexecute"))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("User-Agent", USER_AGENT)
+                    .header("Cookie", "CONSENT=YES+cb; SOCS=CAI")
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(formBody))
+                    .build();
+
+            HttpResponse<String> postResponse = GNEWS_HTTP_CLIENT.send(postRequest, HttpResponse.BodyHandlers.ofString());
+            if (postResponse.statusCode() != 200) {
+                return null;
+            }
+
+            String response = postResponse.body();
+            int jsonStart = response.indexOf("[[");
+            if (jsonStart < 0) return null;
+            response = response.substring(jsonStart);
+
+            JsonNode root = JSON_MAPPER.readTree(response);
+            JsonNode row = root.get(0);
+            String resultJson = row.get(2).asText();
+            JsonNode result = JSON_MAPPER.readTree(resultJson);
+            if (result.size() < 2) return null;
+
+            String publisherUrl = result.get(1).asText();
+            return isUsablePublisherUrl(publisherUrl, googleNewsUrl) ? publisherUrl : null;
+        } catch (Exception e) {
+            System.err.println("[ContentFetch] Google batchexecute resolve failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static String extractRegexGroup(String text, String regex) {
+        if (text == null) return null;
+        Matcher matcher = Pattern.compile(regex).matcher(text);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
     /** Fetch HTML từ URL, tự giải nén gzip/deflate nếu server nén phản hồi. */
-    private String fetchHtml(String urlStr) throws IOException {
+    public String fetchHtml(String urlStr) throws IOException {
+        return fetchHtml(urlStr, null);
+    }
+
+    /** Fetch HTML từ URL, hỗ trợ truyền cookie (dùng cho cookie challenge). */
+    public String fetchHtml(String urlStr, String cookieHeader) throws IOException {
         URL url = new URL(urlStr);
         HttpURLConnection con = (HttpURLConnection) url.openConnection();
         con.setRequestMethod("GET");
@@ -181,6 +533,9 @@ public class ContentFetchService {
         con.setRequestProperty("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7");
         // Báo cho server biết chúng ta chấp nhận dữ liệu nén (không yêu cầu br vì JDK thuần không giải nén Brotli)
         con.setRequestProperty("Accept-Encoding", "gzip, deflate, identity");
+        if (cookieHeader != null && !cookieHeader.isBlank()) {
+            con.setRequestProperty("Cookie", cookieHeader);
+        }
         con.setRequestProperty("Cache-Control", "no-cache");
         con.setRequestProperty("Pragma", "no-cache");
         con.setRequestProperty("Connection", "keep-alive");
