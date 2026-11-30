@@ -131,6 +131,7 @@ public class ContentFetchService {
     public String fetchContent(Long id, boolean force) {
         var articleOpt = articleRepository.findById(id);
         if (articleOpt.isEmpty()) {
+            System.err.println("[ContentFetch] id=" + id + " không tìm thấy trong DB");
             return null;
         }
 
@@ -140,6 +141,7 @@ public class ContentFetchService {
 
         if (!force && content != null && !content.isBlank() && fetchedAt != null) {
             // Đã có nội dung trong DB → trả về luôn, không gọi mạng.
+            System.err.println("[ContentFetch] id=" + id + " đã có nội dung trong DB, ContentFetchedAt=" + fetchedAt);
             return cleanForDisplay(content);
         }
 
