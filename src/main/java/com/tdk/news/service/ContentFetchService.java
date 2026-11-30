@@ -196,7 +196,7 @@ public class ContentFetchService {
      * Resolve URL tổng hợp (Google News/Bing News) sang URL publisher gốc (best-effort).
      * Trả về URL gốc nếu resolve được; nếu không trả về urlStr ban đầu.
      */
-    public String resolvePublisherUrl(String urlStr) {
+    public static String resolvePublisherUrl(String urlStr) {
         if (urlStr == null || urlStr.isBlank()) return urlStr;
         if (!isAggregatorUrl(urlStr)) return urlStr;
 

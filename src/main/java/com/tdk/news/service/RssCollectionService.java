@@ -997,7 +997,14 @@ public class RssCollectionService {
             return null;
         }
 
-        String html = contentFetchService.fetchHtml(urlStr, cookieHeader);
+        String resolvedUrl = ContentFetchService.resolvePublisherUrl(urlStr);
+        if (!resolvedUrl.equals(urlStr)) {
+            System.err.println("[ContentFetch] id=" + " resolved aggregator URL: " + urlStr + " -> " + resolvedUrl);
+        }
+
+        System.err.println("[ContentFetch] id=" + " force=" + " url=" + resolvedUrl);
+
+        String html = contentFetchService.fetchHtml(resolvedUrl, cookieHeader);
         if (!retriedChallenge) {
             String challengeCookie = extractJsCookieChallenge(html);
             if (challengeCookie != null) {
