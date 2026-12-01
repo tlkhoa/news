@@ -522,11 +522,19 @@ public class ContentFetchService {
 
     /** Fetch HTML từ URL, tự giải nén gzip/deflate nếu server nén phản hồi. */
     public String fetchHtml(String urlStr) throws IOException {
-        return fetchHtml(urlStr, null);
+        return fetchHtml(urlStr, null, false);
     }
 
     /** Fetch HTML từ URL, hỗ trợ truyền cookie (dùng cho cookie challenge). */
     public String fetchHtml(String urlStr, String cookieHeader) throws IOException {
+        return fetchHtml(urlStr, cookieHeader, false);
+    }
+
+    /**
+     * Fetch HTML có hỗ trợ JS cookie challenge (document.cookie + window.location.reload),
+     * ví dụ laodong.vn. Khi phát hiện challenge, tự đặt cookie và thử lại 1 lần.
+     */
+    public String fetchHtml(String urlStr, String cookieHeader, boolean retriedChallenge) throws IOException {
         URL url = new URL(urlStr);
         HttpURLConnection con = (HttpURLConnection) url.openConnection();
         con.setRequestMethod("GET");
@@ -634,6 +642,7 @@ public class ContentFetchService {
             }
         };
 
+        String html;
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(limitedInput, StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
@@ -642,10 +651,48 @@ public class ContentFetchService {
             while ((read = reader.read(buf)) != -1) {
                 sb.append(buf, 0, read);
             }
-            return sb.toString();
+            html = sb.toString();
         } finally {
             con.disconnect();
         }
+
+        if (!retriedChallenge) {
+            String challengeCookie = extractJsCookieChallenge(html);
+            if (challengeCookie != null) {
+                System.err.println("[ContentFetch] Phát hiện JS cookie challenge, thử lại với cookie: " + urlStr);
+                return fetchHtml(urlStr, challengeCookie, true);
+            }
+        }
+        return html;
+    }
+
+    /**
+     * Trích xuất cookie từ trang challenge JS kiểu: document.cookie="NAME=VALUE"+...;window.location.reload(...)
+     * Trả về "NAME=VALUE" nếu phát hiện, ngược lại null.
+     */
+    public static String extractJsCookieChallenge(String content) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        String lower = content.toLowerCase(Locale.ROOT);
+        if (!lower.contains("document.cookie") || !lower.contains("window.location.reload")) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("document\\.cookie\\s*=\\s*\"([^\"]+)\"")
+                .matcher(content);
+        if (m.find()) {
+            String cookie = m.group(1);
+            int semi = cookie.indexOf(';');
+            if (semi >= 0) {
+                cookie = cookie.substring(0, semi);
+            }
+            cookie = cookie.trim();
+            if (!cookie.isEmpty() && cookie.contains("=")) {
+                return cookie;
+            }
+        }
+        return null;
     }
 
         /**
@@ -897,9 +944,34 @@ public class ContentFetchService {
      * Trả về nguyên chuỗi nếu không tìm thấy đoạn cần xoá.
      */
     public String cleanForDisplay(String html) {
-        String str1= removeMediacdnTrailer(html, END_MARKER_PATTERNS);
-        str1= removeMediacdnTrailer(str1, END_MARKER_PATTERNS1);
+        String str1 = removeLeadingBylineBlock(html);
+        str1 = removeMediacdnTrailer(str1, END_MARKER_PATTERNS);
+        str1 = removeMediacdnTrailer(str1, END_MARKER_PATTERNS1);
         return str1;
+    }
+
+    /**
+     * Xoá khối rác đầu bài (thường gặp ở Lao Động): menu chuyên mục h3, tiêu đề lặp,
+     * dòng tác giả/ngày dạng "TÊN - Thứ ..., dd/MM/yyyy HH:mm (GMT+7)" và thẻ p rỗng theo sau.
+     * Chỉ cắt khi mẫu xuất hiện gần đầu nội dung để tránh xoá nhầm.
+     */
+    private static String removeLeadingBylineBlock(String html) {
+        if (html == null || html.isBlank()) return html;
+        int scanLimit = Math.min(html.length(), 2000);
+        String head = html.substring(0, scanLimit);
+        // Mẫu byline ngày giờ ở đầu bài: "... - Thứ hai, 30/11/2026 20:00 (GMT+7)"
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+            "(?is).{0,1500}?-\\s*Thứ\\s+[\\p{L}]+,\\s*\\d{1,2}/\\d{1,2}/\\d{4}\\s+\\d{1,2}:\\d{2}\\s*\\(GMT\\+7\\)\\s*(?:<p>\\s*</p>\\s*)?"
+        );
+        java.util.regex.Matcher m = p.matcher(head);
+        if (!m.find()) return html;
+        int cut = m.end();
+        // Chỉ chấp nhận nếu khối bị cắt nằm ngay đầu (chỉ có tag/nav/title rác phía trước)
+        String prefix = head.substring(0, m.start());
+        String prefixText = prefix.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        // Nếu trước byline có quá nhiều text thực (không phải nav), bỏ qua để an toàn
+        if (prefixText.length() > 300) return html;
+        return html.substring(cut);
     }
 
     private static String removeMediacdnTrailer(String html, List<Pattern> endMarkers) {

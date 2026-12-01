@@ -76,6 +76,11 @@ public class ArticleContentExtractor {
         DROP_CLASSES.add("article__tag");
         DROP_CLASSES.add("box-tag");
         DROP_CLASSES.add("article-tags");
+        // Khối sidebar/nội dung phụ phổ biến
+        DROP_CLASSES.add("box-right-articles");
+        DROP_CLASSES.add("cung-chuyen-muc");
+        DROP_CLASSES.add("tin-noi-bat");
+        DROP_CLASSES.add("doc-nhieu");
     }
 
     private static final String[] CONTENT_SELECTORS = {
@@ -160,6 +165,24 @@ public class ArticleContentExtractor {
             ExtractedArticle dv = extractDanviet(doc, pageUrl);
             if (dv != null) {
                 return dv;
+            }
+        }
+
+        // Lao Động (laodong.vn): loại bỏ menu chuyên mục/tiêu đề lặp/byline ngày giờ đầu bài.
+        boolean isLaoDongSource = sourceName != null && sourceName.toLowerCase().equals("lao động");
+        if (host.endsWith("laodong.vn") || isLaoDongSource) {
+            ExtractedArticle ld = extractLaodong(doc, pageUrl);
+            if (ld != null) {
+                return ld;
+            }
+        }
+
+        // Nhân Dân (nhandan.vn): nội dung bài/video, loại bỏ khối liên quan/sidebar.
+        boolean isNhanDanSource = sourceName != null && sourceName.toLowerCase().equals("nhân dân");
+        if (host.endsWith("nhandan.vn") || isNhanDanSource) {
+            ExtractedArticle nd = extractNhandan(doc, pageUrl);
+            if (nd != null) {
+                return nd;
             }
         }
 
@@ -367,6 +390,126 @@ public class ArticleContentExtractor {
         return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
     }
 
+    private ExtractedArticle extractLaodong(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("#gallery-ctt.art-body, #gallery-ctt, div.art-body, div.article-content, div.detail-content, [data-role=content], div[itemprop=articleBody]");
+        if (body == null) {
+            return null;
+        }
+
+        // Loại bỏ khối không phải nội dung bài theo tag/class (tổng quát, không phụ thuộc chuỗi).
+        body.select(
+            "h1, .tin-lien-quan, .box-tin-lien-quan, .box-binh-luan, .art-footer, .lst-tags, .lst-share, " +
+            ".social-sharing, .google-news, .breadcrumb, .breadcrums, .detail-cate, .article-cate, " +
+            ".art-info, .author, .authors, .author-info, .author-meta, .article-meta, .meta, .time, .date, " +
+            ".tool, .box-tool, .related-news, .article__tag, .box-tag, .blk-cung-chuyen-muc, .box-cung-chuyen-muc, " +
+            ".vinhet-01, .sapo, [data-role=sapo], script, style, noscript, iframe, form"
+        ).remove();
+        // Bỏ lặp tiêu đề bài (title đã hiển thị ở đầu trang).
+        String pageTitle = "";
+        Element titleEl = doc.selectFirst("h1.title, h1.article-title, h1");
+        if (titleEl != null) pageTitle = titleEl.text().trim();
+        if (!pageTitle.isEmpty()) {
+            for (Element el : body.select("h1, h2, h3, p, strong")) {
+                String t = el.text() == null ? "" : el.text().trim();
+                if (!t.isEmpty() && (t.equalsIgnoreCase(pageTitle) || pageTitle.equalsIgnoreCase(t))) {
+                    el.remove();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        // Sapo/chappeau nằm ngoài art-body trên Lao Động.
+        Element sapo = doc.selectFirst(".chappeau, .article-sapo, .sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        String html = stripLeadingLaodongByline(sb.toString());
+        String text = deEntitize(Jsoup.parse(html).text()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(html, textLen, imgCount[0], hero[0]);
+    }
+
+    private static String stripLeadingLaodongByline(String html) {
+        if (html == null || html.isBlank()) return html;
+        int scanLimit = Math.min(html.length(), 2000);
+        String head = html.substring(0, scanLimit);
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+            "(?is).{0,1500}?-\\s*Thứ\\s+[\\p{L}]+,\\s*\\d{1,2}/\\d{1,2}/\\d{4}\\s+\\d{1,2}:\\d{2}\\s*\\(GMT\\+7\\)\\s*(?:<p>\\s*</p>\\s*)?"
+        );
+        java.util.regex.Matcher m = p.matcher(head);
+        if (!m.find()) return html;
+        String prefix = head.substring(0, m.start());
+        String prefixText = prefix.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        if (prefixText.length() > 300) return html;
+        return html.substring(m.end());
+    }
+
+    private ExtractedArticle extractNhandan(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst(".article__body, .detail-content-body, .article-content, .main-content-body, [itemprop=articleBody], .content-detail");
+        if (body == null) {
+            return null;
+        }
+
+        // Giữ lại figure.article__avatar dù nằm trong khối meta/author hoặc ngoài body.
+        java.util.List<Element> keptAvatars = new java.util.ArrayList<Element>();
+        for (Element av : body.select("figure.article__avatar, .article__avatar")) {
+            keptAvatars.add(av.clone());
+            av.remove();
+        }
+        for (Element av : doc.select("figure.article__avatar, .article__avatar")) {
+            if (!isDescendant(av, body)) {
+                keptAvatars.add(av.clone());
+            }
+        }
+
+        body.select(
+            "h1, .article__meta, .article__tag, .article__relate, .related-news, .box-related, " +
+            ".box-tin-lien-quan, .tin-lien-quan, .box-binh-luan, .art-footer, .lst-tags, .lst-share, " +
+            ".social-share, .breadcrumb, .author, .time, .date, .tag, .tags, script, style, noscript, iframe, form"
+        ).remove();
+
+        for (int i = keptAvatars.size() - 1; i >= 0; i--) {
+            body.prependChild(keptAvatars.get(i));
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        // Sapo Nhân Dân thường nằm ngoài body.
+        Element sapo = doc.selectFirst(".article__sapo, .sapo, [data-role=sapo], .detail-sapo");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        String html = sb.toString();
+        String text = deEntitize(Jsoup.parse(html).text()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(html, textLen, imgCount[0], hero[0]);
+    }
+
     /** Làm sạch và xuất một phần tử, giữ lại chính thẻ đó nếu là thẻ được phép. */
     private static void cleanElement(Element el, URL pageUrl, StringBuilder sb,
                                      int[] imgCount, String[] hero) {
@@ -503,6 +646,16 @@ public class ArticleContentExtractor {
         return true;
     }
 
+    private static String extractBackgroundImageUrl(String style) {
+        if (style == null || style.isBlank()) return null;
+        // match url("...") or url('...') or url(...)
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("background-image\\s*:\\s*url\\((['\"]?)([^)'\"]+)\\1\\)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(style);
+        if (m.find()) {
+            return m.group(2).trim();
+        }
+        return null;
+    }
+
     /* ---------- Scoring ---------- */
 
     private static int paragraphTextLength(Element node) {
@@ -538,6 +691,31 @@ public class ArticleContentExtractor {
             }
 
             if (!ALLOWED_TAGS.contains(tag)) {
+                // Div/video có ảnh nền hoặc poster (vd: video poster) → giữ lại như ảnh.
+                String bgUrl = firstNonBlank(
+                    el.attr("poster"),
+                    el.attr("data-poster"),
+                    extractBackgroundImageUrl(el.attr("style"))
+                );
+                if (bgUrl != null && !bgUrl.isBlank()) {
+                    URL imgUri = resolveUrl(pageUrl, bgUrl);
+                    if (imgUri != null) {
+                        String srcLower = imgUri.toString().toLowerCase();
+                        boolean inArticleAvatar = el.closest("figure.article__avatar, .article__avatar") != null;
+                        if (!inArticleAvatar && ((srcLower.contains("avatar") && !srcLower.contains("video") && !srcLower.contains("poster"))
+                            || srcLower.contains("logo")
+                            || srcLower.contains("icon") || srcLower.contains("sprite")
+                            || srcLower.contains("placeholder"))) {
+                            String alt = escapeHtml(deEntitize(el.attr("aria-label")));
+                            if (alt.isBlank()) alt = escapeHtml(deEntitize(el.attr("title")));
+                            if (alt.isBlank()) alt = escapeHtml(deEntitize(el.attr("alt")));
+                            sb.append("<img src=\"").append(escapeHtml(imgUri.toString()))
+                              .append("\" alt=\"").append(alt).append("\" />");
+                            imgCount[0]++;
+                            if (hero[0] == null) hero[0] = imgUri.toString();
+                        }
+                    }
+                }
                 // Không cho phép → unwrap, giữ nội dung con.
                 cleanNode(el, pageUrl, sb, imgCount, hero);
                 continue;
@@ -573,9 +751,11 @@ public class ArticleContentExtractor {
                     continue;
                 }
                 String srcLower = imgUri.toString().toLowerCase();
-                if (srcLower.contains("avatar") || srcLower.contains("logo")
+                boolean inArticleAvatar = el.closest("figure.article__avatar, .article__avatar") != null;
+                if (!inArticleAvatar && ((srcLower.contains("avatar") && !srcLower.contains("video") && !srcLower.contains("poster"))
+                    || srcLower.contains("logo")
                     || srcLower.contains("icon") || srcLower.contains("sprite")
-                    || srcLower.contains("placeholder")) {
+                    || srcLower.contains("placeholder"))) {
                     continue;
                 }
                 String alt = escapeHtml(deEntitize(el.attr("alt")));

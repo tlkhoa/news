@@ -161,17 +161,24 @@ public class GoogleNewsUrlResolver {
                         )
                         .build();
 
-        HttpResponse<String> postResponse =
-                client.send(
-                        postRequest,
-                        HttpResponse.BodyHandlers.ofString()
-                );
-
-        if (postResponse.statusCode() != 200) {
-            throw new RuntimeException(
-                    "Google HTTP error: "
-                            + postResponse.statusCode()
-            );
+        HttpResponse<String> postResponse = null;
+        int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            postResponse = client.send(postRequest, HttpResponse.BodyHandlers.ofString());
+            int status = postResponse.statusCode();
+            if (status == 200) {
+                break;
+            }
+            if ((status == 429 || status == 503) && attempt < maxAttempts) {
+                try {
+                    Thread.sleep(1000L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException("Interrupted while retrying Google batchexecute", ie);
+                }
+                continue;
+            }
+            throw new RuntimeException("Google HTTP error: " + status);
         }
 
         String response = postResponse.body();
