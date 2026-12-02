@@ -45,6 +45,8 @@ public class ArticleContentExtractor {
         ALLOWED_TAGS.add("td");
         ALLOWED_TAGS.add("th");
         ALLOWED_TAGS.add("caption");
+        ALLOWED_TAGS.add("video");
+        ALLOWED_TAGS.add("source");
     }
 
     private static final Set<String> DROP_CLASSES = new HashSet<String>();
@@ -183,6 +185,87 @@ public class ArticleContentExtractor {
             ExtractedArticle nd = extractNhandan(doc, pageUrl);
             if (nd != null) {
                 return nd;
+            }
+        }
+
+        // Sài Gòn Giải Phóng (sggp.org.vn): chỉ lấy sapo + nội dung bài, loại bỏ liên quan/sidebar/quảng cáo.
+        boolean isSggpSource = sourceName != null && sourceName.toLowerCase().equals("sài gòn giải phóng");
+        if (host.endsWith("sggp.org.vn") || isSggpSource) {
+            ExtractedArticle sg = extractSggp(doc, pageUrl);
+            if (sg != null) {
+                return sg;
+            }
+        }
+
+        // Thanh Niên (thanhnien.vn): chỉ lấy sapo + nội dung bài, loại bỏ khối gợi ý/liên quan/quảng cáo.
+        boolean isThanhnienSource = sourceName != null && sourceName.toLowerCase().equals("thanh niên");
+        if (host.endsWith("thanhnien.vn") || isThanhnienSource) {
+            ExtractedArticle tn = extractThanhnien(doc, pageUrl);
+            if (tn != null) {
+                return tn;
+            }
+        }
+
+        // Tiền Phong (tienphong.vn): chỉ lấy sapo + nội dung bài, loại bỏ liên quan/quảng cáo/box thừa.
+        boolean isTienphongSource = sourceName != null && sourceName.toLowerCase().equals("tiền phong");
+        if (host.endsWith("tienphong.vn") || isTienphongSource) {
+            ExtractedArticle tp = extractTienphong(doc, pageUrl);
+            if (tp != null) {
+                return tp;
+            }
+        }
+
+        // Tuổi Trẻ (tuoitre.vn): chỉ lấy sapo + nội dung bài, loại bỏ liên quan/quảng cáo/box thừa.
+        boolean isTuoitreSource = sourceName != null && sourceName.toLowerCase().equals("tuổi trẻ");
+        if (host.endsWith("tuoitre.vn") || isTuoitreSource) {
+            ExtractedArticle tt = extractTuoitre(doc, pageUrl);
+            if (tt != null) {
+                return tt;
+            }
+        }
+
+        // VOV (vov.vn): chỉ lấy sapo + nội dung bài, loại bỏ liên quan/quảng cáo/box thừa.
+        boolean isVovSource = sourceName != null && (sourceName.toLowerCase().equals("VOV (Đài TNVN)".toLowerCase()) );
+        if (host.endsWith("vov.vn") || isVovSource) {
+            ExtractedArticle vo = extractVov(doc, pageUrl);
+            if (vo != null) {
+                return vo;
+            }
+        }
+
+        // VTC News (vtcnews.vn): chỉ lấy sapo + nội dung bài, loại bỏ liên quan/quảng cáo/box thừa.
+        boolean isVtcSource = sourceName != null && sourceName.toLowerCase().equals("VTC News".toLowerCase());
+        if (host.endsWith("vtcnews.vn") || isVtcSource) {
+            ExtractedArticle vtc = extractVtc(doc, pageUrl);
+            if (vtc != null) {
+                return vtc;
+            }
+        }
+
+        // VietnamNet (vietnamnet.vn): sapo ngoài thân bài, loại bỏ bài liên quan nhúng/quảng cáo.
+        boolean isVietnamNetSource = sourceName != null && sourceName.toLowerCase().contains("vietnamnet");
+        if (host.endsWith("vietnamnet.vn") || isVietnamNetSource) {
+            ExtractedArticle vnn = extractVietnamNet(doc, pageUrl);
+            if (vnn != null) {
+                return vnn;
+            }
+        }
+
+        // VietnamPlus (vietnamplus.vn/TTXVN): sapo ngoài thân bài, loại bỏ share/quảng cáo/box thừa.
+        boolean isVietnamPlusSource = sourceName != null && (sourceName.toLowerCase().equals("VietnamPlus (TTXVN)".toLowerCase()) );
+        if (host.endsWith("vietnamplus.vn") || isVietnamPlusSource) {
+            ExtractedArticle vnp = extractVietnamPlus(doc, pageUrl);
+            if (vnp != null) {
+                return vnp;
+            }
+        }
+
+        // VnExpress (vnexpress.net): sapo trong body, loại bỏ title/box liên quan/quảng cáo/component nhúng.
+        boolean isVnExpressSource = sourceName != null && sourceName.toLowerCase().contains("vnexpress");
+        if (host.endsWith("vnexpress.net") || isVnExpressSource) {
+            ExtractedArticle vne = extractVnExpress(doc, pageUrl);
+            if (vne != null) {
+                return vne;
             }
         }
 
@@ -510,6 +593,518 @@ public class ArticleContentExtractor {
         return new ExtractedArticle(html, textLen, imgCount[0], hero[0]);
     }
 
+    private ExtractedArticle extractSggp(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.article__body[itemprop=articleBody], div.article__body.zce-content-body, div.article__body.cms-body, div[itemprop=articleBody]");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".related-news, .article__author, .cms-author, .article__tag, .article__share, .social, " +
+            ".wrap-comment, .multi-pack-3, .box-heading, .sda_middle, .rennab, [id^=sdaMobile_], " +
+            ".box-related, .box-tin-lien-quan, .tin-lien-quan, .article__relate, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("div.article__sapo, .article__sapo, p.article__sapo, .sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractThanhnien(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.detail-content.afcbc-body[data-role=content], div.detail-content[data-role=content], div#abody, div[data-role=content].detail-content");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".detail__related, .box-related, .article-relate, .detail-relate, .box-danh-cho-ban, " +
+            "[class*=danh-cho-ban], [id*=foryou], [id*=danh-cho-ban], .knswli-right, .box-tinlienquan, " +
+            ".morenews, .zone-most-view, .detail__story, .stream-news, .adsbygoogle, " +
+            ".box-author, .detail-author, .author-info, .detail__author, .meta-author, " +
+            ".box-comment, .detail__comment, .article-comment, .social, .detail__social, .box-social, " +
+            ".detail__tag, .article-tag, .box-tag, .tag, .tags, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading, .box-category__title");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Dành cho bạn") || h.equalsIgnoreCase("Có thể bạn quan tâm")) {
+                    e.remove();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("div.detail-sapo[data-role=sapo], h2.detail-sapo, .detail-sapo, .sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractTienphong(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.article__body[itemprop=articleBody], div.article__body.zce-content-body.cms-body, div.article__body.cms-body, div.article__body");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".article__relate, .box-related, .related-news, .story-relate, .article__story, " +
+            ".article__tag, .article__author, .box-author, .author-info, " +
+            ".article-poll, .box-poll, .poll-box, .social, .article__social, .box-comment, " +
+            ".article__recommend, .box-recommend, [id^=sdaWeb_], [id^=sdaMobile_], .rennab, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Dành cho bạn") || h.equalsIgnoreCase("Có thể bạn quan tâm")) {
+                    e.remove();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("div.article__sapo.cms-desc, div.article__sapo, .article__sapo, .sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractTuoitre(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.detail-content.afcbc-body[data-role=content], div.detail-content[data-role=content], div.detail__cmain .detail-content");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".VCSortableInPreviewMode[type=RelatedNews], .VCSortableInPreviewMode[type=RelatedOneNews], " +
+            ".VCSortableInPreviewMode[type*=Related], .relate-container, .box-relate, .box-tinlienquan, " +
+            ".box-related, .detail__related, .detail__tag, .detail-tab, .box-category, " +
+            ".box-author, .detail-author, .author-info, .detail__author, .meta-author, " +
+            ".box-comment, .detail__comment, .article-comment, .social, .detail__social, .box-social, " +
+            ".tool-bar, .detail__tool, .box-bottom, .box-newsletter, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading, .box-category__title");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Dành cho bạn") || h.equalsIgnoreCase("Có thể bạn quan tâm")
+                    || h.equalsIgnoreCase("Tin liên quan")) {
+                    e.remove();
+                }
+            }
+        }
+
+        for (Element e : body.select("p, div, section")) {
+            String t = e.text() == null ? "" : e.text().toLowerCase();
+            if (t.contains("youvsuniverse.com") || (t.contains("you vs. the universe") && t.contains("trải nghiệm miễn phí"))) {
+                e.remove();
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("h2.detail-sapo[data-role=sapo], p.detail-sapo[data-role=sapo], .detail-sapo[data-role=sapo], .detail-sapo, .sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractVov(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.text-long, div.field--name-body, div.article-content .text-long, .article-body");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".related-news, .box-related, .box-tinlienquan, .article__relate, .insert-center-related, " +
+            ".box-embed, .VCSortableInPreviewMode[type*=Related], .ads, .advertisement, .adsbygoogle, " +
+            ".article__tag, .box-tag, .tags, .social, .share, .article__share, .box-comment, .comment, " +
+            ".author, .article-author, .article-meta, .breadcrumb, " +
+            "[class*=inner-story], [class*=related-story], .story-box, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside, article")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Tin liên quan") || h.equalsIgnoreCase("Đọc thêm")
+                    || h.equalsIgnoreCase("Cùng chuyên mục")) {
+                    e.remove();
+                }
+            }
+            if (e.selectFirst(".vovvn-title, a[href*='-post'] .article-title, .article-title a[href*='-post']") != null
+                && e.text().length() < 1200) {
+                e.remove();
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("div.article__sapo, p.article__sapo, .article-sapo, .article-summary, .article__summary, .sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractVtc(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.edittor-content[itemprop=articleBody], div.edittor-content, div[itemprop=articleBody]");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".related-news, .box-related, .box-tinlienquan, .article__relate, .insert-center-related, " +
+            ".ads, .advertisement, .adsbygoogle, .article__tag, .box-tag, .tags, " +
+            ".social, .share, .article__share, .box-comment, .comment, .author, .article-author, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Tin liên quan") || h.equalsIgnoreCase("Đọc thêm")
+                    || h.equalsIgnoreCase("Xem thêm")) {
+                    e.remove();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+
+        Element sapo = scope.selectFirst("h2.sapo, .sapo, .excerpt, .article-sapo, [data-role=sapo]");
+        if (sapo == null) {
+            Element cw = scope.selectFirst(".content-wrapper h2.font18, .content-wrapper h2, .detail-sapo");
+            if (cw != null && !isDescendant(cw, body)) sapo = cw;
+        }
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                String prefix = "";
+                Element prev = sapo.previousElementSibling();
+                if (prev != null) {
+                    String pt = prev.text() == null ? "" : prev.text().trim();
+                    if (pt.toLowerCase().contains("vtc news")) prefix = pt + " ";
+                }
+                sb.append("<p>").append(escapeHtml(deEntitize(prefix + sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String prefix = "";
+            Element prev = sapo.previousElementSibling();
+            if (prev != null) {
+                String pt = prev.text() == null ? "" : prev.text().trim();
+                if (pt.toLowerCase().contains("vtc news")) prefix = pt + " ";
+            }
+            textBuilder.append(prefix).append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractVietnamNet(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.maincontent.main-content, #maincontent.maincontent, #maincontent, div.maincontent, div.ArticleContent, div.article-content[itemprop=articleBody]");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            "article[data-vnnembedtype=article], .ck-cms-wiki-news-full, .vnn-template-noneditable[data-vnnembedtype=article], " +
+            ".inner-article, .article-relate, .box-tinlienquan, .box-event, .VnnAds, .ads, .advertisement, .adsbygoogle, " +
+            ".article__tag, .box-tag, .tags, .social, .share, .article__share, .box-comment, .comment, .author-info, " +
+            ".mce-preview-object, script, style, noscript, iframe, form"
+        ).remove();
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+        Element sapo = scope.selectFirst(".content-detail-sapo, .article-sapo, .sapo, h2.sapo, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            // sapo có thể chứa <p>
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractVietnamPlus(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("div.article__body[itemprop=articleBody], div.article__body.zce-content-body, div.article__body");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            ".social-pin, .article__social, .social, .share, .article__share, " +
+            ".ads, .advertisement, .adsbygoogle, .banner, [data-platform], " +
+            ".article__tag, .tags, .box-tag, .article-tags, .article__author, .author, " +
+            ".article__relate, .box-relate, .related-news, .insert-center-related, .tlq, " +
+            ".box-comment, .comment, script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Tin liên quan") || h.equalsIgnoreCase("Đọc thêm")
+                    || h.equalsIgnoreCase("Xem thêm") || h.equalsIgnoreCase("Cùng chuyên mục")) {
+                    e.remove();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+        Element sapo = scope.selectFirst(".article__sapo, .sapo, .details__summary, [data-role=sapo]");
+        if (sapo != null && !isDescendant(sapo, body)) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        Element leadFigure = scope.selectFirst("figure.article__avatar, .article__avatar figure, .article__avatar");
+        if (leadFigure != null && !isDescendant(leadFigure, body) && leadFigure.selectFirst("img") != null) {
+            cleanNode(new Element("div").appendChild(leadFigure.clone()), pageUrl, sb, imgCount, hero);
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !isDescendant(sapo, body)) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
+    private ExtractedArticle extractVnExpress(Document doc, URL pageUrl) {
+        Element body = doc.selectFirst("article.fck_detail, div.fck_detail");
+        if (body == null) {
+            return null;
+        }
+
+        body.select(
+            "h1.title-detail, h1, .box-tinlienquanv2, .box_brief_info, .wrap-notebox, " +
+            "[data-component-type=tin_xemthem], #article-end, .ads, .banner-ads, .advertisement, .adsbygoogle, " +
+            ".article__tag, .tags, .box-tag, .social, .share, .article__share, .box-comment, .comment, " +
+            "script, style, noscript, iframe, form"
+        ).remove();
+
+        for (Element e : body.select("div, section, aside")) {
+            Element heading = e.selectFirst("h2, h3, h4, .title, .box-title, .box-heading");
+            if (heading != null) {
+                String h = heading.text() == null ? "" : heading.text().trim();
+                if (h.equalsIgnoreCase("Xem thêm") || h.equalsIgnoreCase("Tin liên quan")
+                    || h.equalsIgnoreCase("Đọc thêm")) {
+                    e.remove();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        int[] imgCount = {0};
+        String[] hero = {null};
+
+        Element article = body.closest("article");
+        Element scope = article != null ? article : doc.body();
+        Element sapo = scope.selectFirst("p.description, .sapo, .article__sapo, [data-role=sapo]");
+        boolean sapoInBody = sapo != null && isDescendant(sapo, body);
+        if (sapo != null && !sapoInBody) {
+            String sapoText = sapo.text() == null ? "" : sapo.text().trim();
+            if (!sapoText.isEmpty()) {
+                sb.append("<p>").append(escapeHtml(deEntitize(sapoText))).append("</p>");
+            }
+        }
+
+        cleanNode(body, pageUrl, sb, imgCount, hero);
+
+        StringBuilder textBuilder = new StringBuilder();
+        if (sapo != null && !sapoInBody) {
+            textBuilder.append(sapo.text()).append(' ');
+        }
+        textBuilder.append(body.text());
+        String text = deEntitize(textBuilder.toString()).trim();
+        int textLen = text.length();
+        if (textLen < 200) {
+            return null;
+        }
+
+        return new ExtractedArticle(sb.toString(), textLen, imgCount[0], hero[0]);
+    }
+
     /** Làm sạch và xuất một phần tử, giữ lại chính thẻ đó nếu là thẻ được phép. */
     private static void cleanElement(Element el, URL pageUrl, StringBuilder sb,
                                      int[] imgCount, String[] hero) {
@@ -541,6 +1136,50 @@ public class ArticleContentExtractor {
             }
             if (tag.equals("br")) { sb.append("<br/>"); return; }
             if (tag.equals("hr")) { sb.append("<hr/>"); return; }
+            if (tag.equals("source")) {
+                String src = el.attr("src");
+                URL srcUri = (src != null && !src.isBlank()) ? resolveUrl(pageUrl, src) : null;
+                String type = el.attr("type");
+                sb.append("<source");
+                if (srcUri != null) sb.append(" src=\"").append(escapeHtml(srcUri.toString())).append("\"");
+                if (type != null && !type.isBlank()) sb.append(" type=\"").append(escapeHtml(type.trim())).append("\"");
+                sb.append("/>");
+                return;
+            }
+            if (tag.equals("video")) {
+                String src = el.attr("src");
+                URL srcUri = (src != null && !src.isBlank()) ? resolveUrl(pageUrl, src) : null;
+                String poster = el.attr("poster");
+                URL posterUri = (poster != null && !poster.isBlank()) ? resolveUrl(pageUrl, poster) : null;
+                String type = el.attr("type");
+                sb.append("<video");
+                if (srcUri != null && !"blob".equalsIgnoreCase(srcUri.getProtocol())) {
+                    sb.append(" src=\"").append(escapeHtml(srcUri.toString())).append("\"");
+                }
+                if (type != null && !type.isBlank()) sb.append(" type=\"").append(escapeHtml(type.trim())).append("\"");
+                if (posterUri != null) sb.append(" poster=\"").append(escapeHtml(posterUri.toString())).append("\"");
+                if (el.hasAttr("controls") || true) sb.append(" controls");
+                String preload = el.attr("preload");
+                if (preload != null && !preload.isBlank()) sb.append(" preload=\"").append(escapeHtml(preload.trim())).append("\"");
+                String dataWidth = el.attr("data-width");
+                if (dataWidth != null && !dataWidth.isBlank()) sb.append(" data-width=\"").append(escapeHtml(dataWidth.trim())).append("\"");
+                String dataHeight = el.attr("data-height");
+                if (dataHeight != null && !dataHeight.isBlank()) sb.append(" data-height=\"").append(escapeHtml(dataHeight.trim())).append("\"");
+                String width = el.attr("width");
+                if (width != null && !width.isBlank()) sb.append(" width=\"").append(escapeHtml(width.trim())).append("\"");
+                String height = el.attr("height");
+                if (height != null && !height.isBlank()) sb.append(" height=\"").append(escapeHtml(height.trim())).append("\"");
+                String cls = el.attr("class");
+                if (cls != null && !cls.isBlank()) sb.append(" class=\"").append(escapeHtml(cls.trim())).append("\"");
+                if (el.hasAttr("playsinline")) sb.append(" playsinline=\"playsinline\"");
+                if (el.hasAttr("webkit-playsinline")) sb.append(" webkit-playsinline=\"true\"");
+                String style = el.attr("style");
+                if (style != null && !style.isBlank()) sb.append(" style=\"").append(escapeHtml(style.trim())).append("\"");
+                sb.append(">");
+                cleanNode(el, pageUrl, sb, imgCount, hero);
+                sb.append("</video>");
+                return;
+            }
             sb.append('<').append(tag).append('>');
             cleanNode(el, pageUrl, sb, imgCount, hero);
             sb.append("</").append(tag).append('>');
@@ -637,6 +1276,16 @@ public class ArticleContentExtractor {
     /** Chỉ loại bỏ phần tử khối/nhiễu, tránh xóa nhầm liên kết/thẻ inline trong nội dung (vd: a.cms-relate). */
     private static boolean shouldDropElement(Element el) {
         String tag = el.tagName().toLowerCase();
+        // Không xóa cấu trúc gốc hoặc phần tử là/chứa thân bài chính.
+        if ("body".equals(tag) || "html".equals(tag)) {
+            return false;
+        }
+        if (el.hasAttr("itemprop") && "articleBody".equalsIgnoreCase(el.attr("itemprop"))) {
+            return false;
+        }
+        if (!el.select("[itemprop=articleBody]").isEmpty()) {
+            return false;
+        }
         // Không xóa thẻ inline chứa nội dung văn bản; chỉ xóa khi là khối/chứa nhúng
         if ("a".equals(tag) || "span".equals(tag) || "strong".equals(tag) || "em".equals(tag)
                 || "b".equals(tag) || "i".equals(tag) || "u".equals(tag) || "small".equals(tag)
@@ -687,6 +1336,11 @@ public class ArticleContentExtractor {
 
             if (tag.equals("script") || tag.equals("style") || tag.equals("noscript")
                 || tag.equals("iframe") || tag.equals("form")) {
+                continue;
+            }
+
+            String clsLower = el.className() == null ? "" : el.className().toLowerCase();
+            if (clsLower.contains("readmore") || clsLower.contains("return-thread") || clsLower.contains("thread-body")) {
                 continue;
             }
 
@@ -808,6 +1462,52 @@ public class ArticleContentExtractor {
 
             if (tag.equals("hr")) {
                 sb.append("<hr/>");
+                continue;
+            }
+
+            if (tag.equals("source")) {
+                String src = el.attr("src");
+                URL srcUri = (src != null && !src.isBlank()) ? resolveUrl(pageUrl, src) : null;
+                String type = el.attr("type");
+                sb.append("<source");
+                if (srcUri != null) sb.append(" src=\"").append(escapeHtml(srcUri.toString())).append("\"");
+                if (type != null && !type.isBlank()) sb.append(" type=\"").append(escapeHtml(type.trim())).append("\"");
+                sb.append("/>");
+                continue;
+            }
+
+            if (tag.equals("video")) {
+                String src = el.attr("src");
+                URL srcUri = (src != null && !src.isBlank()) ? resolveUrl(pageUrl, src) : null;
+                String poster = el.attr("poster");
+                URL posterUri = (poster != null && !poster.isBlank()) ? resolveUrl(pageUrl, poster) : null;
+                String type = el.attr("type");
+                sb.append("<video");
+                if (srcUri != null && !"blob".equalsIgnoreCase(srcUri.getProtocol())) {
+                    sb.append(" src=\"").append(escapeHtml(srcUri.toString())).append("\"");
+                }
+                if (type != null && !type.isBlank()) sb.append(" type=\"").append(escapeHtml(type.trim())).append("\"");
+                if (posterUri != null) sb.append(" poster=\"").append(escapeHtml(posterUri.toString())).append("\"");
+                if (el.hasAttr("controls") || true) sb.append(" controls");
+                String preload = el.attr("preload");
+                if (preload != null && !preload.isBlank()) sb.append(" preload=\"").append(escapeHtml(preload.trim())).append("\"");
+                String dataWidth = el.attr("data-width");
+                if (dataWidth != null && !dataWidth.isBlank()) sb.append(" data-width=\"").append(escapeHtml(dataWidth.trim())).append("\"");
+                String dataHeight = el.attr("data-height");
+                if (dataHeight != null && !dataHeight.isBlank()) sb.append(" data-height=\"").append(escapeHtml(dataHeight.trim())).append("\"");
+                String width = el.attr("width");
+                if (width != null && !width.isBlank()) sb.append(" width=\"").append(escapeHtml(width.trim())).append("\"");
+                String height = el.attr("height");
+                if (height != null && !height.isBlank()) sb.append(" height=\"").append(escapeHtml(height.trim())).append("\"");
+                String cls = el.attr("class");
+                if (cls != null && !cls.isBlank()) sb.append(" class=\"").append(escapeHtml(cls.trim())).append("\"");
+                if (el.hasAttr("playsinline")) sb.append(" playsinline=\"playsinline\"");
+                if (el.hasAttr("webkit-playsinline")) sb.append(" webkit-playsinline=\"true\"");
+                String style = el.attr("style");
+                if (style != null && !style.isBlank()) sb.append(" style=\"").append(escapeHtml(style.trim())).append("\"");
+                sb.append(">");
+                cleanNode(el, pageUrl, sb, imgCount, hero);
+                sb.append("</video>");
                 continue;
             }
 

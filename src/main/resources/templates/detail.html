@@ -83,5 +83,51 @@
         <p class="small">Cùng cơ sở dữ liệu với ứng dụng desktop (.NET). Tối ưu hiển thị trên máy tính và điện thoại (Android/iOS).</p>
     </div>
 </footer>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.detail-content video').forEach(function (video) {
+    var source = video.querySelector('source[type="application/x-mpegURL"]');
+    var src = source ? source.getAttribute('src') : video.getAttribute('src');
+    var type = source ? source.getAttribute('type') : video.getAttribute('type');
+    if (!src || src.indexOf('blob:') === 0) return;
+    var isHls = (type && type.indexOf('mpegURL') !== -1) || /\.m3u8(\?|$)/i.test(src);
+    if (!isHls) return;
+    var playSrc = src;
+    try {
+      var u = new URL(src, window.location.href);
+      if (u.origin !== window.location.origin) {
+        playSrc = '/media/proxy?url=' + encodeURIComponent(u.href);
+      }
+    } catch (e) {}
+    function fallback() {
+      if (video.dataset.hlsFallback) return;
+      video.dataset.hlsFallback = '1';
+      var link = document.createElement('a');
+      link.href = src;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Mở video gốc';
+      link.className = 'btn btn-sm btn-outline-primary mt-2';
+      video.insertAdjacentElement('afterend', link);
+    }
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = playSrc;
+      video.addEventListener('error', fallback, { once: true });
+    } else if (window.Hls && Hls.isSupported()) {
+      var hls = new Hls();
+      hls.on(Hls.Events.ERROR, function (_, data) {
+        if (data && data.fatal) { try { hls.destroy(); } catch (e) {} fallback(); }
+      });
+      hls.loadSource(playSrc);
+      hls.attachMedia(video);
+    } else {
+      video.src = playSrc;
+      video.addEventListener('error', fallback, { once: true });
+    }
+    if (!video.hasAttribute('controls')) video.setAttribute('controls', '');
+  });
+});
+</script>
 </body>
 </html>

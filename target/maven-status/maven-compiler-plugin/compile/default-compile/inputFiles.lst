@@ -15,6 +15,7 @@ E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\
 E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\controller\GlobalData.java
 E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\model\NewsSource.java
 E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\repository\CollectionLogRepository.java
+E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\controller\MediaProxyController.java
 E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\repository\ArticleRepository.java
 E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\service\GoogleNewsUrlResolver.java
 E:\projects\me\dotnet\VietnamNewsTrendAnalyzer\posgresql\web\news\src\main\java\com\tdk\news\service\NewsClassifierService.java

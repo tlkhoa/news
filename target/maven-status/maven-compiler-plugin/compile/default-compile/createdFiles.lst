@@ -5,6 +5,7 @@ com\tdk\news\service\RssCollectionService$CollectionProgress.class
 com\tdk\news\controller\AdminController.class
 com\tdk\news\service\PopularityScorerService$ScoreResult.class
 com\tdk\news\controller\AdminController$CategoryStat.class
+com\tdk\news\controller\MediaProxyController.class
 com\tdk\news\service\PopularityScorerService.class
 com\tdk\news\security\PasswordService.class
 com\tdk\news\service\ContentFetchService$FetchResult.class
