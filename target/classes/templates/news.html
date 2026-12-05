@@ -130,6 +130,53 @@
         background: #dc2626;
     }
     /* Khi đã đọc: 4 nút/action được rải đều nhờ justify-content: space-between ở trên */
+
+    /* Nút nổi cuộn lên đầu trang (chỉ hiện khi đã cuộn xuống) */
+    .scroll-top-btn {
+        position: fixed;
+        right: 20px;
+        bottom: 24px;
+        width: 48px;
+        height: 48px;
+        border: none;
+        border-radius: 50%;
+        background: var(--color-primary, #c41e3a);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(12px);
+        transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease, background 0.2s ease;
+        z-index: 100;
+    }
+    .scroll-top-btn.is-visible {
+        opacity: 1;
+        visibility: visible;
+        transform: translateY(0);
+    }
+    .scroll-top-btn:hover { background: var(--color-primary-dark, #9a162f); }
+    .scroll-top-btn:active { transform: scale(0.94); }
+    .scroll-top-btn:focus-visible {
+        outline: 2px solid var(--color-accent, #ffcd00);
+        outline-offset: 2px;
+    }
+    .scroll-top-btn svg {
+        width: 22px;
+        height: 22px;
+        display: block;
+    }
+    @media (max-width: 640px) {
+        .scroll-top-btn {
+            right: 16px;
+            bottom: 16px;
+            width: 44px;
+            height: 44px;
+        }
+    }
     </style>
 
     <script>
@@ -241,5 +288,61 @@
         <p class="small">Cùng cơ sở dữ liệu với ứng dụng desktop (.NET). Tối ưu hiển thị trên máy tính và điện thoại (Android/iOS).</p>
     </div>
 </footer>
+
+<button id="scrollToTopBtn" class="scroll-top-btn" type="button"
+        aria-label="Cuộn lên đầu trang" title="Lên đầu trang">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 19V5"/>
+        <path d="M5 12l7-7 7 7"/>
+    </svg>
+</button>
+
+<script>
+(function () {
+    var btn = document.getElementById('scrollToTopBtn');
+    if (!btn) return;
+
+    // Chỉ cần cuộn xuống một chút là hiện nút (desktop: lăn chuột/bàn phím,
+    // Android/iOS: vuốt tay). Về sát đầu trang thì ẩn lại.
+    var SHOW_AFTER = 8;
+    var ticking = false;
+
+    function getScrollTop() {
+        return window.pageYOffset ||
+            (document.scrollingElement ? document.scrollingElement.scrollTop : 0) ||
+            document.documentElement.scrollTop ||
+            document.body.scrollTop ||
+            0;
+    }
+
+    function update() {
+        ticking = false;
+        var y = getScrollTop();
+        btn.classList.toggle('is-visible', y > SHOW_AFTER);
+    }
+
+    function scheduleUpdate() {
+        if (ticking) return;
+        ticking = true;
+        window.requestAnimationFrame(update);
+    }
+
+    // Sự kiện scroll bao phủ cả lăn chuột, kéo thanh cuộn, phím mũi tên/Page Down
+    // trên desktop và thao tác vuốt trên Android/iOS.
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('pageshow', scheduleUpdate);
+
+    btn.addEventListener('click', function () {
+        var reduceMotion = window.matchMedia &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    });
+
+    // Đồng bộ trạng thái khi mở trang ở vị trí đã cuộn (ví dụ tải lại trang).
+    update();
+})();
+</script>
 </body>
 </html>
